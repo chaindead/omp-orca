@@ -1,0 +1,13 @@
+{
+  "name": "omp-orca",
+  "description": "Delegate work across local Orca projects through OMP read and write.",
+  "version": "1.0.0",
+  "type": "module",
+  "files": ["index.ts", "src/*.ts"],
+  "scripts": { "test": "bun test --isolate" },
+  "omp": {
+    "features": {
+      "orca": { "default": true, "extensions": ["./index.ts"] }
+    }
+  }
+}

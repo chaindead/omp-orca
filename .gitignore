@@ -1,0 +1,15 @@
+# Local planning and acceptance notes
+/PLAN.md
+/HANDOFF.md
+
+# Local OMP sessions, settings and secrets
+.omp/
+.env
+.env.*
+!.env.example
+
+node_modules/
+coverage/
+*.tgz
+*.log
+.DS_Store
