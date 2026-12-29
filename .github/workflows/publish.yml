@@ -30,6 +30,10 @@ jobs:
             echo "::error::The tagged commit must be in the history of main"
             exit 1
           fi
+          if [[ "v$(jq -er .version plugin/orca-plugin.json)" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::The Orca plugin version must match the release tag"
+            exit 1
+          fi
 
       - name: Check npm package contents
         shell: bash

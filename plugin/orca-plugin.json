@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "omp-orca",
+  "name": "OMP Orca",
+  "version": "0.0.4",
+  "description": "Automatically installs and updates the omp-orca npm extension for local Oh My Pi. Delegate work in Orca with read and write via orca://.",
+  "repository": "https://github.com/chaindead/omp-orca",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "main": "worker.ts",
+  "capabilities": [{ "kind": "storage:own" }],
+  "contributes": {
+    "commands": [
+      { "id": "install", "title": "OMP Orca: Install extension" },
+      { "id": "update", "title": "OMP Orca: Update managed extension" },
+      { "id": "uninstall", "title": "OMP Orca: Uninstall managed extension" }
+    ],
+    "statusBarItems": [
+      { "id": "setup", "text": "OMP Orca", "command": "install", "tooltip": "Check the local OMP extension" }
+    ]
+  }
+}
