@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const read = (path: string) => ({ name: "read", arguments: { path } });
@@ -142,7 +142,21 @@ test("offline Chat provider sees only the scoped context on each coordinator and
   expect(invalid.turns).toEqual([{ ...turn, privateNote: false, unverified: true }]);
 }, 60_000);
 
-test("unused protocol has one short prompt line and no extra model tools", () => {
+const fixtureSkills = ["orca-cli", "orchestration", "orca-computer-use", "orca-coordinator", "example"];
+
+test("outside Orca the plugin leaves the prompt, tools and skill discovery unchanged", () => {
+  const baseline = probe([], { surface: "outside", enabled: false, skills: fixtureSkills });
+  const standalone = probe([], { surface: "outside", skills: fixtureSkills });
+  expect(standalone.loaded).toContain(`${basename(root)}/index.ts`);
+  expect(baseline.listed).toEqual(fixtureSkills);
+  expect(standalone.listed).toEqual(baseline.listed);
+  expect(standalone.guide).toEqual([]);
+  expect(standalone.tokens).toBe(baseline.tokens);
+  expect(standalone.promptHash).toBe(baseline.promptHash);
+  expect(standalone.tools).toEqual(baseline.tools);
+}, 60_000);
+
+test("inside Orca the unused protocol has one short prompt line and no extra model tools", () => {
   const base = probe([], { enabled: false });
   const loaded = probe([]);
   console.log("OMP idle prompt tokens", base.tokens, loaded.tokens, "delta", loaded.tokens - base.tokens);
@@ -151,11 +165,10 @@ test("unused protocol has one short prompt line and no extra model tools", () =>
   expect(loaded.tokens - base.tokens).toBeLessThan(40);
 }, 60_000);
 
-test("OMP omits all Orca CLI skills, retains unrelated skills and allows explicit reads", () => {
-  const skills = ["orca-cli", "orchestration", "orca-computer-use", "orca-coordinator", "example"];
-  const baseline = probe([], { enabled: false, skills });
-  const loaded = probe([read("skill://orca-cli"), read("skill://orca-computer-use")], { skills });
-  expect(baseline.listed).toEqual(skills);
+test("inside Orca OMP omits Orca CLI skills, retains unrelated skills and allows explicit reads", () => {
+  const baseline = probe([], { enabled: false, skills: fixtureSkills });
+  const loaded = probe([read("skill://orca-cli"), read("skill://orca-computer-use")], { skills: fixtureSkills });
+  expect(baseline.listed).toEqual(fixtureSkills);
   expect(loaded.listed).toEqual(["example"]);
   expect(loaded.results[0].content[0].text).toContain("Explicit orca-cli content.");
   expect(loaded.results[1].content[0].text).toContain("Explicit orca-computer-use content.");

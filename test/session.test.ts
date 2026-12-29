@@ -114,6 +114,22 @@ async function fixture(chat = false) {
   return { emit, input, finish, prepare, project, history, messages, manager, host, cli, ctx, calls };
 }
 
+test("no protocol, hooks, renderers or CLI calls without a valid Orca identity", () => {
+  const unexpected = mock(() => {});
+  const api = { on: unexpected, registerMessageRenderer: unexpected, exec: unexpected };
+  for (const overrides of [
+    {},
+    { ORCA_TERMINAL_HANDLE: "invalid" },
+    { ORCA_STRUCTURED_SESSION: "1", ORCA_TERMINAL_HANDLE: "structworker_example" },
+  ]) {
+    for (const key of Object.keys(env)) delete process.env[key];
+    Object.assign(process.env, overrides);
+    extension(api as unknown as Parameters<typeof extension>[0]);
+    expect(router.getHandler()).toBeUndefined();
+    expect(unexpected).not.toHaveBeenCalled();
+  }
+});
+
 test("skill visibility follows the current session, presence and exact skill name", async () => {
   const { ctx, emit } = await fixture();
   expect(ctx.hideSkill.mock.calls).toEqual([["orca-cli"], ["orca-computer-use"], ["orchestration"]]);

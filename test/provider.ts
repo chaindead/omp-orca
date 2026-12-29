@@ -46,7 +46,7 @@ export default function fixture(api: ExtensionAPI) {
       const tokens = new Tokenizer().countTokens(prompt, "strict");
       if (audit) return { content: [{ type: "text", text: JSON.stringify({ tokens, turns }) }] };
       const summary = {
-        loaded, tools: tools?.map(t => t.name), tokens,
+        loaded, tools: tools?.map(t => t.name), tokens, promptHash: Bun.SHA256.hash(prompt, "hex"),
         listed: ["orca-cli", "orchestration", "orca-computer-use", "orca-coordinator", "example"].filter(s => prompt.includes("Fixture for " + s + ".")),
         guide: prompt.split("\n").filter(l => l.includes("orca://")),
         results: messages.filter(m => m.role === "toolResult").map(m => ({error:m.isError,content:m.content})),

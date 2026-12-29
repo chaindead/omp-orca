@@ -10,7 +10,7 @@
 - **No extra agent turns to check mail.** Questions and reports arrive directly in OMP’s context.
 - **Compatible with Orca’s native protocol.** OMP works alongside agents using the standard Orca CLI and skills.
 - **Native Orca Chat UI.** Follow the entire subagent workflow, from launch to reply, without reading shell commands.
-- **Zero setup.** Delegation and messaging activate only in Orca sessions.
+- **Zero setup.** Activates automatically inside Orca. Leaves other OMP sessions untouched.
 
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp;
@@ -49,12 +49,13 @@ omp-orca lets OMP’s built-in `read` and `write` tools handle `orca://` URLs. T
 
 ### Before you delegate
 
-The plugin adds [one line](src/guide.ts) to OMP’s prompt.
+Outside Orca, the plugin leaves OMP’s prompt and skill list unchanged.
+In Orca Chat or an Orca terminal, it adds [one line](src/guide.ts) to OMP’s prompt.
 
 > To delegate in Orca, read `orca://projects` then write directly to a listed URL. Mail arrives automatically.
 
 That line added **24 tokens** in our [idle session test](test/native.test.ts) on OMP 19.8.16. The list of tools stayed the same.
-OMP skips Orca’s CLI skills during automatic discovery. You can still read them explicitly with `skill://`.
+Inside Orca, OMP skips Orca’s CLI skills during automatic discovery. You can still read them explicitly with `skill://`.
 
 ### When you delegate
 

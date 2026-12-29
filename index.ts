@@ -165,6 +165,8 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
 }
 
 export default function orca(api: ExtensionAPI) {
+  // Registering the protocol alone adds a line to OMP's system prompt.
+  if (!identity().terminal) return;
   register();
   let session: ReturnType<typeof connectSession> | undefined;
   const seen = new Set<string>();
