@@ -1,7 +1,7 @@
 {
   "name": "omp-orca",
   "description": "Delegate work across local Orca projects through OMP read and write.",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/chaindead/omp-orca.git"

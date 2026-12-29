@@ -32,8 +32,8 @@ a new, higher version. Pushing the tag authorizes a public release.
 ```sh
 git fetch origin main
 git log -1 origin/main
-git tag -a v1.0.1 origin/main -m "Release 1.0.1"
-git push origin refs/tags/v1.0.1
+git tag -a v0.0.2 origin/main -m "Release 0.0.2"
+git push origin refs/tags/v0.0.2
 ```
 
 Only new `vMAJOR.MINOR.PATCH` tags trigger publication. CI checks the commit

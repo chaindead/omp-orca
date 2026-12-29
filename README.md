@@ -25,7 +25,7 @@ Install the latest stable release from npm.
 omp plugin install omp-orca
 ```
 
-To install a specific release, use `omp plugin install omp-orca@1.0.0`.
+To install a specific release, use `omp plugin install omp-orca@0.0.1`.
 If you installed from Git, run `omp plugin uninstall omp-orca` before switching to npm.
 
 Start a **new OMP session** in Orca Chat or an Orca terminal.
