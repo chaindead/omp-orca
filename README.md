@@ -24,6 +24,10 @@
 
 Requires `omp` and `orca` on your `PATH`.
 
+**[Install via Orca Marketplace](https://orca.dev/plugins/chaindead/omp-orca)** — Orca installs and updates the OMP extension automatically.
+
+**Or install directly with OMP** to manage updates yourself.
+
 ```sh
 omp plugin install omp-orca
 ```
@@ -213,11 +217,15 @@ Globally installed skills stay available to other agents. Inside Orca, OMP can s
 
 ## Manage
 
-| Action | Command |
-| :--- | :--- |
-| Update | `omp plugin upgrade omp-orca` |
-| Install a specific release | `omp plugin install omp-orca@<tag>` |
-| Remove | `omp plugin uninstall omp-orca` |
+Orca manages only extensions it installed. Existing manual installations stay under your control.
+
+| Action | Orca Marketplace | OMP CLI |
+| :--- | :--- | :--- |
+| Update | Automatic with Orca plugin updates | `omp plugin upgrade omp-orca` |
+| Install a specific release | — | `omp plugin install omp-orca@<tag>` |
+| Remove | `OMP Orca: Uninstall managed extension` | `omp plugin uninstall omp-orca` |
+
+Removing the Orca plugin alone leaves the OMP extension installed.
 
 ## License
 
