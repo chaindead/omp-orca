@@ -5,7 +5,6 @@
     text { text-anchor: middle; font: 14px ui-monospace, Menlo, Consolas, monospace; fill: #344054 }
     .cli { fill: #f6f8fa; stroke: #d1d9e0 }
     .id { fill: #596778 }
-    .flow { fill: none; stroke: url(#current); stroke-width: 1.6 }
     .arrow { fill: none; stroke: #8734db; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
     .omp { fill: #f6efff; stroke: #a249ff }
     .read { font-size: 22px; font-weight: 600; fill: #2c1f3a }
@@ -24,17 +23,10 @@
       .wide { display: none }
       .compact { display: inline }
       text { font-size: 26px }
-      .flow { transform: translateY(68px) scaleY(.55) translateY(-42px); stroke-width: 3 }
-      .arrow { transform: translateY(30px) scaleY(.8); stroke-width: 4 }
+      .arrow { transform: translateY(85px) scale(1.25, .75) translate(-76px, -73px); stroke-width: 4 }
       .read { font-size: 36px }
     }
   </style>
-  <defs>
-    <linearGradient id="current" gradientUnits="userSpaceOnUse" x1="0" y1="42" x2="0" y2="104">
-      <stop stop-color="#9984bd" stop-opacity=".35"/>
-      <stop offset="1" stop-color="#a249ff"/>
-    </linearGradient>
-  </defs>
   <g class="wide">
     <rect class="cli" x="6" y="2" width="748" height="40" rx="8"/>
     <text x="380" y="27">orca orchestration worker-show --dispatch <tspan class="id">ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab</tspan></text>
@@ -44,9 +36,7 @@
     <text x="380" y="30">orca orchestration worker-show --dispatch</text>
     <text class="id" x="380" y="59">ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab</text>
   </g>
-  <path class="flow" d="M66 42 C66 82 293 59 293 104 M168 42 C168 78 324 64 324 104 M274 42 C274 73 351 70 351 104
-                        M694 42 C694 82 467 59 467 104 M592 42 C592 78 436 64 436 104 M486 42 C486 73 409 70 409 104"/>
-  <path class="arrow" d="M380 58v23m-8-8 8 8 8-8"/>
+  <path class="arrow" d="M380 61v24m-9-9 9 9 9-9"/>
   <rect class="omp wide" x="259" y="104" width="242" height="50" rx="10"/>
   <rect class="omp compact" x="196" y="102" width="368" height="54" rx="12"/>
   <text class="read" x="380" y="129" dy=".35em">read <tspan class="url">orca://me</tspan></text>
