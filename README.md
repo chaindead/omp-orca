@@ -80,6 +80,8 @@ The worker instructions drop from **1,129 to 230 tokens** (about 80% fewer). We 
 <summary>Before · Full Orca worker prompt</summary>
 
 Captured from an Orca terminal. The IDs are placeholders and line wrapping is normalized.
+The original worker prompt is from [Orca](https://github.com/stablyai/orca/tree/v1.4.324)
+(© 2026 Lovecast Inc., [MIT license](https://github.com/stablyai/orca/blob/v1.4.324/LICENSE)).
 
 ````text
 You are working inside Orca, a multi-agent IDE. You are a dispatched worker.
