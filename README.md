@@ -1,73 +1,77 @@
 # ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
 <p align="center">
-  <strong>Make <a href="https://www.onorca.dev/">Orca</a> feel native to <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a>.</strong>
+  <strong>Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></strong><br>
+  OMP’s built-in <code>read</code> and <code>write</code> handle <code>orca://</code> URLs. One prompt line, instructions on demand.<br><br>
+  <code>orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab</code><br>
+  ↓<br>
+  <code>read orca://me</code>
 </p>
 
-<p align="center">
-  omp-orca replaces Orca’s orchestration skills and long prompts with OMP’s built-in <code>read</code> and <code>write</code> tools.<br>
-  It adds just one line to the idle prompt and loads instructions on demand.
-</p>
-
-<p align="center">
-  The plugin keeps Orca’s protocol intact, so OMP can work alongside any other agent in Orca.
-</p>
+- **Automatic delivery.** Questions and reports reach OMP without an extra agent turn to fetch them.
+- **Same Orca protocol.** Other agents can still assign work to OMP and get reports back.
+- **Native Chat UI.** Tasks and messages appear once in Orca’s own cards.
+- **Zero setup.** Delegation and messaging activate only in Orca sessions.
 
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#usage">Usage</a> &nbsp;·&nbsp;
-  <a href="#why-use-omp-orca">How it works</a> &nbsp;·&nbsp;
-  <a href="#update-or-remove">Manage</a>
+  <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
+  <a href="#manage">Manage</a>
 </p>
 
 ## Install
 
-You need OMP and the Orca CLI on your `PATH`.
-
-> [!IMPORTANT]
-> If you use `oh-my-orca`, disable it first so only one plugin reads your Orca messages.
-
-Install the latest stable release from npm.
+Make sure `omp` and `orca` are on your `PATH`, then install the plugin from npm.
 
 ```sh
 omp plugin install omp-orca
 ```
 
-To install a specific release, use `omp plugin install omp-orca@0.0.2`.
-If you installed from Git, run `omp plugin uninstall omp-orca` before switching to npm.
-
-Start a **new OMP session** in Orca Chat or an Orca terminal.
+Start a **new OMP session** in Orca Chat or a local Orca terminal.
 
 ## Usage
 
-Ask in your own words. No special syntax or Orca UUIDs required.
+Ask OMP in your own words.
 
-> Have another agent review my changes for regressions. Ask me if anything is unclear. Leave the files unchanged.
+> Ask another agent in Orca to review the changes in this checkout for regressions. Leave the files unchanged and report back here.
 
-You can request an existing checkout or a fresh child worktree. Each worker uses its own OMP permissions.
+The plugin asks Orca to start an OMP worker in your checkout. Questions and the final report come back to this conversation.
+You can also request a fresh child worktree. Each worker uses its own OMP permissions.
 
-## Why use omp-orca?
+### Working with other agents
 
-### 🧭 Starting a worker
+Another agent can ask OMP to review a patch and get the report back through Orca.
+Only OMP needs the plugin. The other agent keeps its usual tools and instructions.
 
-Orca's `orca-cli` guide sends the coordinator to a second skill. With the plugin, every OMP session starts with [one short hint](src/guide.ts).
+## How it works
 
-| Orca CLI guide | omp-orca hint |
-| :--- | :--- |
-| “If the user wants the result back, or wants you to supervise or wait, use the `orchestration` skill instead.” | “To delegate in Orca, read `orca://projects` then write directly to a listed URL. Mail arrives automatically.” |
+omp-orca lets OMP’s built-in `read` and `write` tools handle `orca://` URLs. The plugin calls the local Orca CLI, so Orca still launches workers and routes messages.
 
-The plugin hides overlapping Orca skills from automatic discovery. It loads checkout names and launch options on demand. The hint added [24 tokens in our idle prompt test](test/native.test.ts).
+### Before you delegate
+
+The plugin adds [one line](src/guide.ts) to OMP’s prompt.
+
+> To delegate in Orca, read `orca://projects` then write directly to a listed URL. Mail arrives automatically.
+
+That line added **24 tokens** in our [idle session test](test/native.test.ts) on OMP 19.8.16. The list of tools stayed the same.
+OMP skips Orca’s CLI skills during automatic discovery. You can still read them explicitly with `skill://`.
+
+### When you delegate
+
+Launch instructions load when OMP reads `orca://projects`. The response lists the available checkouts, their URLs and the launch options.
+OMP writes the task to the URL for the chosen checkout.
 
 <details>
-<summary>Compare launch examples</summary>
+<summary>Compare the Orca CLI and OMP launch steps</summary>
 
-The `orchestration` guide in Orca 1.4.324 gives this recipe for the current workspace. `ORCA` stands for the session's CLI executable.
+In Orca 1.4.324, the `orca-cli` skill points the agent to the `orchestration` skill for supervised tasks. That guide gives this command for the current workspace. `ORCA` stands for the session's CLI executable.
 
 ```text
 ORCA orchestration worker-start --environment local --spec "<task>" --worktree current --agent <agent>
 ```
 
-With the plugin, the agent uses OMP's built-in tools. In this example, `listedURL` is the exact URL returned for the chosen checkout.
+With omp-orca, the agent uses OMP’s built-in tools. Here, `listedURL` is the URL returned for the chosen checkout.
 
 ```js
 read({ path: "orca://projects" })
@@ -76,16 +80,19 @@ write({ path: listedURL, content: '{"task":"Review my changes for regressions. L
 
 </details>
 
-### 📥 Worker instructions
+### While the worker is active
 
-Orca normally puts shell quoting rules, mailbox commands and routing IDs before `=== TASK ===`. The plugin verifies the assignment and shows a shorter guide only while the task is active.
+Orca normally puts CLI commands and routing instructions before the task.
+The plugin verifies the assignment with Orca, then shows a short guide only while the task is active.
+The worker reads `orca://me` for status and writes its report to `orca://me/done`. The plugin handles routing IDs and shell quoting.
 
 ![Worker instructions in tokens. Orca CLI 1,129. omp-orca 230.](docs/worker-prompt.svg)
 
-The worker instructions drop from **1,129 to 230 tokens** (about 80% fewer). We measured the two prompts below with OMP 19.8.16's tokenizer, excluding the task and shared instructions.
+In this example, the worker instructions dropped from **1,129 to 230 tokens** (about 80% fewer).
+We measured the two texts below with OMP 19.8.16’s tokenizer, excluding the task and shared instructions.
 
 <details>
-<summary>Before · Full Orca worker prompt</summary>
+<summary>Before · Orca worker instructions</summary>
 
 Captured from an Orca terminal. The IDs are placeholders and line wrapping is normalized.
 The original worker prompt is from [Orca](https://github.com/stablyai/orca/tree/v1.4.324)
@@ -167,7 +174,7 @@ capped; your helpers may not be able to start helpers of their own.
 </details>
 
 <details>
-<summary>After · Full omp-orca worker guide</summary>
+<summary>After · omp-orca worker instructions</summary>
 
 ```text
 You have an active Orca assignment. Follow the task and local instructions. Read orca://me for status.
@@ -183,10 +190,8 @@ Give a short subject. Describe what you did, found and left open in body. Stop a
 
 </details>
 
-The worker reads `orca://me` for status and reports to `orca://me/done`. The plugin handles the routing IDs and checks that Orca accepted the report.
-
 <details>
-<summary>Compare status and report calls</summary>
+<summary>Compare status checks and completion reports</summary>
 
 **Checking status.** The CLI help for `worker-show` requires a dispatch ID.
 
@@ -194,9 +199,7 @@ The worker reads `orca://me` for status and reports to `orca://me/done`. The plu
 Usage: orca orchestration worker-show --dispatch <dispatch_id> [--json] [--full]
 ```
 
-The [plugin guide](src/guide.ts) tells the worker how to check its own assignment.
-
-> You have an active Orca assignment. Follow the task and local instructions. Read orca://me for status.
+In OMP, the worker reads its own assignment.
 
 ```js
 read({ path: "orca://me" }) // → {"state":"active"}
@@ -208,9 +211,7 @@ read({ path: "orca://me" }) // → {"state":"active"}
 orca orchestration send --from term_<id> --type worker_done --subject '<short status>' --body '<3-sentence summary: what you did, what you found, what remains>' --task-id task_<id> --dispatch-id ctx_<id> --outcome succeeded
 ```
 
-The plugin asks the worker for the report fields.
-
-> Submit worker_done once by writing JSON to orca://me/done with fields outcome, subject and body.
+In OMP, the worker writes the report. The plugin supplies the IDs and checks that Orca accepted it.
 
 ```js
 write({
@@ -225,19 +226,13 @@ write({
 
 </details>
 
-### 💬 Questions and replies
+### When a worker asks a question
 
-A helper asks its parent, “Should I include the UI tests?” In a terminal, Orca can send the parent this notification first.
-
-> You have 1 orchestration message. Run `orca orchestration check --terminal term_<id>`.
-
-The parent must run the command to see the question, then reply by message ID.
-
-> [!TIP]
-> With omp-orca, the question appears directly in the parent's conversation with a reply address. The parent can answer immediately without calling a tool to fetch the message.
+If the worker asks “Should I include the UI tests?”, OMP receives the question and a reply URL together.
+It can answer with `write` as soon as the message arrives.
 
 <details>
-<summary>See the full exchange</summary>
+<summary>Follow a question and reply through Orca</summary>
 
 The original worker prompt tells the sender to run this command.
 
@@ -266,21 +261,34 @@ write({ path: "orca://messages/m1/reply", content: "Yes, include the UI tests." 
 
 </details>
 
-Orca Chat usually delivers the full message inline. The plugin verifies it, removes CLI reply instructions and fetches oversized messages automatically.
+In an Orca terminal, the plugin fetches the message when it sees a mailbox notification.
+In Orca Chat, it verifies inline messages, removes CLI reply instructions and fetches oversized messages automatically.
 
-## Update or remove
+## Manage
 
 | Action | Command |
 | :--- | :--- |
 | Update | `omp plugin upgrade omp-orca` |
+| Install a specific release | `omp plugin install omp-orca@0.0.2` |
 | Remove | `omp plugin uninstall omp-orca` |
 
-For development, you can install directly from GitHub.
-Upgrades then follow Git instead of npm releases.
+<details>
+<summary>Install from GitHub or switch back to npm</summary>
+
+For development, install directly from GitHub. Updates will follow Git.
 
 ```sh
 omp plugin install github:chaindead/omp-orca
 ```
+
+To switch back to npm, remove the Git installation first.
+
+```sh
+omp plugin uninstall omp-orca
+omp plugin install omp-orca
+```
+
+</details>
 
 ## License
 
