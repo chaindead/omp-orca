@@ -1,16 +1,15 @@
 # ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
 <p align="center">
-  <strong>Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></strong><br>
-  OMP’s built-in <code>read</code> and <code>write</code> handle <code>orca://</code> URLs. One prompt line, instructions on demand.<br><br>
+  <strong>Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a> via <code>orca://</code></strong><br><br>
   <code>orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab</code><br>
   ↓<br>
   <code>read orca://me</code>
 </p>
 
-- **Automatic delivery.** Questions and reports reach OMP without an extra agent turn to fetch them.
-- **Same Orca protocol.** Other agents can still assign work to OMP and get reports back.
-- **Native Chat UI.** Tasks and messages appear once in Orca’s own cards.
+- **No extra agent turns to check mail.** Questions and reports arrive directly in OMP’s context.
+- **Compatible with Orca’s native protocol.** OMP works alongside agents using the standard Orca CLI and skills.
+- **Native Orca Chat UI.** Follow the entire subagent workflow, from launch to reply, without reading shell commands.
 - **Zero setup.** Delegation and messaging activate only in Orca sessions.
 
 <p align="center">
