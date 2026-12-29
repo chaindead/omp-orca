@@ -1,10 +1,9 @@
 # ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
+<h2 align="center">Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></h2>
+
 <p align="center">
-  <strong>Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a> via <code>orca://</code></strong><br><br>
-  <code>orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab</code><br>
-  ↓<br>
-  <code>read orca://me</code>
+  <img src="docs/worker-status.svg" alt="Replace orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab with read orca://me">
 </p>
 
 - **No extra agent turns to check mail.** Questions and reports arrive directly in OMP’s context.
@@ -217,3 +216,9 @@ Globally installed skills stay available to other agents. Inside Orca, OMP can s
 ## License
 
 [MIT](LICENSE) © 2026 chaindead
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/omp-orca"><img alt="npm version" src="https://img.shields.io/npm/v/omp-orca?style=flat-square&amp;color=CB3837"></a>
+  <a href="https://www.npmjs.com/package/omp-orca"><img alt="Monthly npm downloads" src="https://img.shields.io/npm/dm/omp-orca?style=flat-square&amp;color=6155B3"></a>
+  <a href="https://visitorbadge.io/status?path=chaindead%2Fomp-orca"><img alt="views" src="https://api.visitorbadge.io/api/visitors?path=chaindead%2Fomp-orca&amp;label=views&amp;countColor=%23087EA4&amp;style=flat-square&amp;labelStyle=none"></a>
+</p>
