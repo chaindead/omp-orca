@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="248" viewBox="0 0 1120 248" role="img" aria-labelledby="title">
+  <title id="title">omp-orca</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".18">
+      <stop stop-color="#08172e"/>
+      <stop offset=".43" stop-color="#102947"/>
+      <stop offset=".81" stop-color="#125771"/>
+      <stop offset="1" stop-color="#137d8a"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#58ebd7" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#42d4ce" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="moon" x2="0" y2="1">
+      <stop stop-color="#ffedc8"/>
+      <stop offset="1" stop-color="#7ce7d7"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="1" y2="0">
+      <stop stop-color="#123052"/>
+      <stop offset=".6" stop-color="#106080"/>
+      <stop offset="1" stop-color="#24b8b2"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1120" height="248" rx="22"/></clipPath>
+    <path id="star" d="M0-7Q.9-.9 6 0Q.9.9 0 7Q-.9.9-6 0Q-.9-.9 0-7"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0h1120v248H0z"/>
+    <ellipse cx="872" cy="175" rx="375" ry="260" fill="url(#light)"/>
+    <circle cx="868" cy="160" r="130" fill="url(#moon)"/>
+    <g fill="#b9ffef">
+      <use href="#star" x="555" y="52"/>
+      <use href="#star" x="694" y="102"/>
+      <use href="#star" x="1045" y="56"/>
+      <use href="#star" x="99" y="46"/>
+      <circle cx="332" cy="41" r="2"/><circle cx="587" cy="117" r="1.8"/>
+      <circle cx="501" cy="154" r="2"/><circle cx="636" cy="39" r="1.6"/>
+      <circle cx="751" cy="50" r="1.8"/><circle cx="1003" cy="28" r="1.7"/>
+      <circle cx="1088" cy="123" r="2"/><circle cx="67" cy="157" r="1.5"/>
+    </g>
+    <path fill="url(#sea)" d="M0 200Q170 171 335 202T642 192T942 184T1120 168V248H0Z"/>
+    <path fill="#36cebf" opacity=".58" d="M540 213Q613 172 703 192T892 186T1120 168V248H540Z"/>
+    <!-- A breaching orca, with a white eye patch and a pale saddle. -->
+    <path fill="#06172d" d="M679 175C635 167 613 167 589 187Q630 183 657 202Q673 211 689 192C716 182 750 175 794 171C870 165 942 145 985 111Q998 100 986 87C969 65 921 56 857 69C830 74 812 72 791 54Q762 27 719 25Q711 26 717 31C747 50 759 83 743 104Q715 141 679 175Z"/>
+    <path fill="#06172d" d="M682 178Q664 134 613 131Q646 146 647 179L679 191Z"/>
+    <path fill="#d9fff6" d="M984 107Q950 116 905 114C854 113 839 145 799 151Q773 154 763 137Q752 150 722 169Q750 165 783 171C869 169 950 140 984 107Z"/>
+    <path fill="#effffb" d="M923 83C909 76 871 85 864 100C875 105 908 99 923 83Z"/>
+    <path fill="#42758a" d="M798 88Q762 84 749 104T710 158Q754 112 798 88Z"/>
+    <path fill="#06172d" d="M861 129C849 123 827 137 816 156C805 175 784 193 764 205C754 213 768 217 785 214C824 207 857 178 861 129Z"/>
+    <path fill="#66b6bb" d="M713 31Q745 46 749 80Q751 48 713 31M833 75Q937 51 979 83C938 58 876 73 833 75"/>
+    <path fill="#d9fff6" d="M942 98a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0"/>
+    <path fill="#08718b" d="M350 237Q464 190 596 208Q657 218 718 197T855 202T1006 197T1120 192V248H350Z"/>
+    <path fill="#124261" d="M0 210Q76 187 201 212T429 215T699 212T912 218T1120 212V248H0Z"/>
+    <path fill="#0a213c" d="M0 218Q119 244 275 219T586 220T845 223T1120 228V248H0Z"/>
+    <g stroke="#85f8e1" stroke-width="3" stroke-linecap="round" fill="none">
+      <path d="M910 209Q950 205 1000 193M532 202Q574 199 606 204M1024 187l16-3M489 205l13-1"/>
+      <path d="M689 191q13-20 23-22M682 189q-3-15-17-23M696 194q18-12 30-10"/>
+    </g>
+    <text x="66" y="137" fill="#f3fbff" font-family="Menlo,Consolas,'Liberation Mono',monospace" font-size="96" font-weight="700" letter-spacing="-6">omp<tspan fill="#6ef4d4">-orca</tspan></text>
+  </g>
+</svg>

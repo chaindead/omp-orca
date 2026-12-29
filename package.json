@@ -3,7 +3,7 @@
   "description": "Delegate work across local Orca projects through OMP read and write.",
   "version": "1.0.0",
   "type": "module",
-  "files": ["index.ts", "src/*.ts"],
+  "files": ["index.ts", "src/*.ts", "docs/*.svg"],
   "scripts": { "test": "bun test --isolate" },
   "omp": {
     "features": {

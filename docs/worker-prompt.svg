@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="160" viewBox="0 0 1000 160" role="img" aria-labelledby="title">
+  <title id="title">Worker instructions in tokens. Orca CLI 1,129. omp-orca 230.</title>
+  <rect width="1000" height="160" rx="18" fill="#0e243e"/>
+  <g font-family="Menlo,Consolas,'Liberation Mono',monospace" font-size="36">
+    <g fill="#f3fbff">
+      <text x="34" y="62">Orca CLI</text>
+      <text x="34" y="122">omp-orca</text>
+    </g>
+    <rect x="227" y="36" width="580" height="28" rx="7" fill="#ffce88"/>
+    <rect x="227" y="96" width="580" height="28" rx="7" fill="#233e56"/>
+    <rect x="227" y="96" width="118.16" height="28" rx="7" fill="#6ef4d4"/>
+    <g text-anchor="end" font-weight="700">
+      <text x="965" y="62" fill="#ffce88">1,129</text>
+      <text x="965" y="122" fill="#6ef4d4">230</text>
+    </g>
+  </g>
+</svg>
