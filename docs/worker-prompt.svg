@@ -1,17 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="160" viewBox="0 0 1000 160" role="img" aria-labelledby="title">
-  <title id="title">Worker instructions in tokens. Orca CLI 1,129. omp-orca 230.</title>
-  <rect width="1000" height="160" rx="18" fill="#0e243e"/>
-  <g font-family="Menlo,Consolas,'Liberation Mono',monospace" font-size="36">
-    <g fill="#f3fbff">
-      <text x="34" y="62">Orca CLI</text>
-      <text x="34" y="122">omp-orca</text>
-    </g>
-    <rect x="227" y="36" width="580" height="28" rx="7" fill="#ffce88"/>
-    <rect x="227" y="96" width="580" height="28" rx="7" fill="#233e56"/>
-    <rect x="227" y="96" width="118.16" height="28" rx="7" fill="#6ef4d4"/>
-    <g text-anchor="end" font-weight="700">
-      <text x="965" y="62" fill="#ffce88">1,129</text>
-      <text x="965" y="122" fill="#6ef4d4">230</text>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="112" viewBox="0 0 760 112" role="img" aria-labelledby="title">
+  <title id="title">Default Orca instructions use 1,129 tokens. omp-orca instructions use 230.</title>
+  <style>
+    text { font: 550 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #1f2328 }
+    .count { font: 650 20px ui-monospace, Menlo, Consolas, monospace; text-anchor: end }
+    .default { fill: #818b98 }
+    .track { fill: #eef1f4 }
+    .plugin { fill: #1a7f37 }
+    @media (max-width: 540px) {
+      text, .count { font-size: 26px }
+      rect { transform: translateX(136px) scaleX(.78) }
+    }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #f0f6fc }
+      .default { fill: #9198a1 }
+      .track { fill: #212830 }
+      .plugin { fill: #3fb950 }
+    }
+  </style>
+  <text x="0" y="35">Default Orca instructions</text>
+  <rect class="default" x="267" y="20" width="380" height="16" rx="4"/>
+  <text class="count" x="755" y="35">1,129</text>
+  <text x="0" y="91">omp-orca instructions</text>
+  <rect class="track" x="267" y="76" width="380" height="16" rx="4"/>
+  <rect class="plugin" x="267" y="76" width="77.41" height="16" rx="4"/>
+  <text class="count plugin" x="755" y="91">230</text>
 </svg>
