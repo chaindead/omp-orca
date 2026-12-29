@@ -1,6 +1,6 @@
-# ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
+<h1 align="center">Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></h1>
 
-<h2 align="center">Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></h2>
+![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
 <p align="center">
   <picture>
