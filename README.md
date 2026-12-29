@@ -1,8 +1,16 @@
 # ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
 <p align="center">
-  Delegate work across local <a href="https://www.onorca.dev/">Orca</a> projects from <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a> (OMP).<br>
-  Get questions and results back in the same conversation.
+  <strong>Make <a href="https://www.onorca.dev/">Orca</a> feel native to <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a>.</strong>
+</p>
+
+<p align="center">
+  omp-orca replaces Orca’s orchestration skills and long prompts with OMP’s built-in <code>read</code> and <code>write</code> tools.<br>
+  It adds just one line to the idle prompt and loads instructions on demand.
+</p>
+
+<p align="center">
+  The plugin keeps Orca’s protocol intact, so OMP can work alongside any other agent in Orca.
 </p>
 
 <p align="center">
