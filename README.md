@@ -3,7 +3,10 @@
 <h2 align="center">Native <a href="https://www.onorca.dev/">Orca</a> support for <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a></h2>
 
 <p align="center">
-  <img src="docs/worker-status.svg" alt="Replace orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab with read orca://me">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/worker-status-dark.svg">
+    <img src="docs/worker-status.svg" alt="Replace orca orchestration worker-show --dispatch ctx_6e2d31b8-209a-4a47-8d86-289d38e405ab with read orca://me">
+  </picture>
 </p>
 
 - **No extra agent turns to check mail.** Questions and reports arrive directly in OMP’s context.
@@ -89,7 +92,10 @@ For a separate worktree, include `"worktree": "new-child"` alongside `task`.
 
 ### A worker guide with 80% fewer tokens
 
-![Default Orca instructions use 1,129 tokens. omp-orca instructions use 230.](docs/worker-prompt.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/worker-prompt-dark.svg">
+  <img src="docs/worker-prompt.svg" alt="Default Orca instructions use 1,129 tokens. omp-orca instructions use 230.">
+</picture>
 
 The worker guide shrank from **1,129 to 230 tokens**. OMP gets short `orca://` instructions while the plugin handles the CLI commands, routing IDs and shell quoting.
 
