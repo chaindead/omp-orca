@@ -2,6 +2,10 @@
   "name": "omp-orca",
   "description": "Delegate work across local Orca projects through OMP read and write.",
   "version": "1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaindead/omp-orca.git"
+  },
   "type": "module",
   "files": ["index.ts", "src/*.ts", "docs/*.svg"],
   "scripts": { "test": "bun test --isolate" },
