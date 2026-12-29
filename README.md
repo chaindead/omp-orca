@@ -25,7 +25,7 @@ Install the latest stable release from npm.
 omp plugin install omp-orca
 ```
 
-To install a specific release, use `omp plugin install omp-orca@0.0.1`.
+To install a specific release, use `omp plugin install omp-orca@0.0.2`.
 If you installed from Git, run `omp plugin uninstall omp-orca` before switching to npm.
 
 Start a **new OMP session** in Orca Chat or an Orca terminal.
@@ -267,9 +267,13 @@ Orca Chat usually delivers the full message inline. The plugin verifies it, remo
 | Update | `omp plugin upgrade omp-orca` |
 | Remove | `omp plugin uninstall omp-orca` |
 
-For development, you can still install directly from Git with SSH access to the repository.
+For development, you can install directly from GitHub.
 Upgrades then follow Git instead of npm releases.
 
 ```sh
-omp plugin install git@github.com:chaindead/omp-orca.git
+omp plugin install github:chaindead/omp-orca
 ```
+
+## License
+
+[MIT](LICENSE) © 2026 chaindead
