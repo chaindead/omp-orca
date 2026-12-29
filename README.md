@@ -1,4 +1,4 @@
-# ![omp-orca](docs/omp-orca.svg)
+# ![omp-orca — Orca and Oh My Pi shake hands](docs/omp-orca.svg)
 
 <p align="center">
   Delegate work across local <a href="https://www.onorca.dev/">Orca</a> projects from <a href="https://github.com/can1357/oh-my-pi">Oh My Pi</a> (OMP).<br>
