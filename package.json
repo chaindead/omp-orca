@@ -1,7 +1,14 @@
 {
   "name": "omp-orca",
   "description": "Delegate work across local Orca projects through OMP read and write.",
-  "version": "0.0.2",
+  "version": "0.0.3",
+  "keywords": [
+    "omp-plugin",
+    "omp-extension",
+    "oh-my-pi",
+    "orca",
+    "agent-orchestration"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
