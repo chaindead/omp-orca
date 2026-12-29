@@ -22,17 +22,24 @@
 
 ## Quick start
 
-Requires `omp` and `orca` on your `PATH`.
+Requires `omp` and `orca` on your `PATH`. Choose one installation method.
 
-**[Install via Orca Marketplace](https://orca.dev/plugins/chaindead/omp-orca)** — Orca installs and updates the OMP extension automatically.
+<table>
+<tr>
+<th width="50%">Orca Marketplace</th>
+<th width="50%">OMP CLI</th>
+</tr>
+<tr>
+<td align="center">Automatic updates</td>
+<td align="center">Manual updates</td>
+</tr>
+<tr>
+<td align="center"><strong><a href="https://orca.dev/plugins/chaindead/omp-orca">Install from Marketplace</a></strong></td>
+<td><pre><code>omp plugin install omp-orca</code></pre></td>
+</tr>
+</table>
 
-**Or install directly with OMP** to manage updates yourself.
-
-```sh
-omp plugin install omp-orca
-```
-
-Start OMP in Orca as usual (**+ → OMP**).
+To start OMP in Orca, select **+ → OMP**.
 
 ## How it works
 
