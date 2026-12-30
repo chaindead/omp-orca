@@ -78,7 +78,7 @@ function project(messages: AgentMessage[], chat?: Map<string, ChatEntry>, turn?:
   return out;
 }
 
-function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boolean, seen: Set<string>) {
+function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boolean, seen: Set<string>, retired: string[]) {
   const candidate = api.pi.AgentRegistry.global().get(ctx.agent.id)?.session;
   if (!candidate || !isLocalAgentSession(candidate) || candidate.sessionManager !== ctx.sessionManager) {
     throw Error("Cannot identify the OMP session.");
@@ -91,13 +91,28 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
   const chat = new Map<string, ChatEntry>();
   const cancel = new AbortController();
   const history = manager.getBranch();
+  const belongsHere = (value: unknown) => restore && isRecord(value) && value.id === id && value.cwd === cwd &&
+    value.terminal === terminal && value.pane === pane;
+  let ownMail = false;
   let hasFrames = false;
   for (const e of history) {
+    if (e.type === "reset_boundary") {
+      chat.clear();
+      ownMail = false;
+    }
+    // Each verified projection follows its binding snapshot. A different
+    // Chat must verify its own mail, including notices without a reply URL.
+    if (e.type === "custom" && e.customType === binding) {
+      if (isRecord(e.data) && e.data.resetMail === true) {
+        for (const [key, frame] of chat) if (!frame.dispatch) chat.delete(key);
+      }
+      ownMail = belongsHere(e.data);
+    }
     if (!hasFrames && (e.type === "message" && chatFrame(e.message) ||
         e.type === "custom_message" && [taskType, mailType].includes(e.customType))) hasFrames = true;
     if (e.type === "custom" && e.customType === chatType && isRecord(e.data) &&
         typeof e.data.key === "string" && typeof e.data.content === "string") {
-      chat.set(e.data.key, e.data as ChatEntry);
+      if (ownMail || typeof e.data.dispatch === "string") chat.set(e.data.key, e.data as ChatEntry);
       if (typeof e.data.dispatch === "string") seen.add(e.data.dispatch);
     }
     if (e.type === "custom_message" && e.customType === taskType && isRecord(e.details) && typeof e.details.dispatch === "string")
@@ -106,11 +121,21 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
   const entry = history.findLast(e => e.type === "reset_boundary" || (e.type === "custom" && e.customType === binding));
   const saved = entry?.type === "custom" && isRecord(entry.data) ? entry.data : undefined;
   const data = saved?.state;
-  const state = restore && saved && saved.id === id && saved.cwd === cwd && saved.terminal === terminal && saved.pane === pane &&
+  const state = belongsHere(saved) &&
       isRecord(data) && isRecord(data.jobs) && isRecord(data.box) && Array.isArray(data.seen) &&
       data.seen.every(id => typeof id === "string") && Number.isInteger(data.continuations)
     ? structuredClone(data) as State : empty();
 
+  // A fork or rewind can retain earlier reply URLs in model history.
+  // Reserve those names without inheriting their recipients or authority.
+  if (!Object.keys(state.box).length) {
+    const previous = history.findLast(e => e.type === "custom" && e.customType === binding);
+    const prior = previous?.type === "custom" && isRecord(previous.data) ? previous.data.state : undefined;
+    const keys = isRecord(prior) && isRecord(prior.box) ? Object.keys(prior.box) : [];
+    for (const key of [...keys, ...retired]) {
+      if (/^m[1-9]\d*$/.test(key)) state.box[key] = { mailbox: "", id: "" };
+    }
+  }
   state.seen = [...new Set([...state.seen, ...seen])];
   const legacy = /(?:^|\/)oh-my-orca(?:\/|$)/;
   const conflict = host.extensionRunner?.getExtensionPaths().some(path => legacy.test(path) || legacy.test(resolveEquivalentPath(path)));
@@ -134,10 +159,10 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
   // The committed tree event still runs inside OMP's session transition.
   // Persist the reset here, while protocol calls are intentionally blocked.
   let snapshot: State | undefined;
-  async function appendSnapshot() {
+  async function appendSnapshot(resetMail = false) {
     if (snapshot && Bun.deepEquals(snapshot, state, true)) return;
     const next = structuredClone(state);
-    api.appendEntry(binding, { id, cwd, terminal, pane, state: next });
+    api.appendEntry(binding, { id, cwd, terminal, pane, state: next, resetMail });
     await manager.ensureOnDisk();
     snapshot = next;
   }
@@ -161,7 +186,7 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
     connection.detach();
   }
   return { control, call, check, close, manager, host, id, sessionId, chat, hasFrames,
-    invalidate: !restore && saved && terminal && saved.id === id && !conflict ? appendSnapshot : undefined };
+    invalidate: !restore && terminal && !conflict && (saved?.id === id || retired.length) ? () => appendSnapshot(true) : undefined };
 }
 
 export default function orca(api: ExtensionAPI) {
@@ -217,9 +242,12 @@ export default function orca(api: ExtensionAPI) {
   async function reset(ctx: ExtensionContext, restore = true) {
     if (ctx.agent.kind !== "main") return hideCliSkills(ctx);
     for (const id of session?.control.state.seen ?? []) seen.add(id);
+    // A branch summary can retain a URL even when the target node
+    // predates the first binding in this session's history.
+    const retired = !restore && session ? Object.keys(session.control.state.box) : [];
     session?.close();
     session = undefined;
-    session = connectSession(api, ctx, restore, seen);
+    session = connectSession(api, ctx, restore, seen, retired);
     if (session.chat.size || session.hasFrames) protectHistory();
     await session.invalidate?.();
     await hideCliSkills(ctx);

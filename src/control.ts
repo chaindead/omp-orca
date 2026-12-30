@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Serial, isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
 import { accept, dispatchIdOf, verify, type Assignment } from "./assignment";
 import { launch, launchOptions, projects, refresh, type Target, type Worker } from "./dispatch";
-import { answered, chatMail, inbox, pointer, mailView, receive, replyId, type Mailbox } from "./mail";
+import { answered, chatMail, inbox, pointer, mailView, receive, replyId, verifyChat, type Mailbox } from "./mail";
 import { OrcaError, type Call } from "./cli";
 import { assignHelp } from "./guide";
 
@@ -339,7 +339,8 @@ export class Control {
     }
     if (reply) {
       const id = replyId(s.box, reply[1], this.scope);
-      await call(["orchestration", "reply", "--id", id, "--body=" + content]);
+      if (s.box[reply[1]].mailbox === this.terminal) await verifyChat(call, this.terminal);
+      receiptId(await call(["orchestration", "reply", "--id", id, "--body=" + content]));
       return { replied: true };
     }
     if (!a) {

@@ -259,6 +259,167 @@ const askFrame = [
   "[Payload: " + ask.payload + "]", "[Reply: orca orchestration reply --id msg_secret --body '...']", footer,
 ].join("\n");
 
+const direct = {
+  id: "msg_direct", from_handle: "orca_session_id:session_b", to_handle: chat.terminal, type: "handoff",
+  run_id: "run_unbound", delivery_contract: "current_delivery", subject: "Check", body: "Hello", read: 1,
+  payload: JSON.stringify({ botRequest: { from: "your owner's agent", answer: "orca orchestration reply --id msg_direct --body '<answer>'" } }),
+};
+const directFrame = [
+  "──── From: ORCA_SESSION_ID:SESSION_B (orca_session_id:session_b) (handoff) ────", "Subject: Check", direct.body,
+  "[Payload: " + direct.payload + "]", "[Reply: orca orchestration reply --id msg_direct --from orca_session_id:session_a --body '...']", footer,
+].join("\n");
+
+function chatMock(run: (args: string[]) => Promise<unknown>) {
+  return mock(async (args: string[]) => args[0] === "status" ? { caller: { live: true, orcaSessionId: chat.terminal } } : run(args));
+}
+
+test("a bot can receive, inspect and reply to verified Chat mail before launching a Run", async () => {
+  const control = mailControl(chat.terminal);
+  const call = chatMock(async (argv: string[]) => argv[1] === "reply" ? { messageId: "msg_answer" } : { messages: [direct] });
+  const delivery = await control.deliver(call, directFrame);
+  const url = "orca://messages/m1/reply";
+  expect(mailView(delivery).messages[0]).toMatchObject({ type: "handoff", subject: "Check", body: "Hello", handled: true, reply: url });
+  expect(projectMail(delivery)).not.toMatch(/orca_session_id|msg_direct|run_unbound|botRequest|orchestration reply/);
+  expect(projectMail(delivery)).toContain("Use the reply URL");
+  expect(await control.read(call, "orca://inbox")).toEqual(mailView(delivery));
+  expect(control.state.runId).toBeUndefined();
+  expect(control.state.box).toEqual({ m1: { mailbox: chat.terminal, id: direct.id } });
+  expect(await control.write(call, url, "OK")).toEqual({ replied: true });
+  expect(() => replyId(control.state.box, "m1", { ...chat, dispatchId: "ctx_a" })).toThrow();
+  expect(() => replyId(control.state.box, "m1", { terminal: direct.from_handle })).toThrow();
+  const history = ["orchestration", "inbox", "--terminal", chat.terminal, "--limit", "50", "--full"];
+  expect(call.mock.calls).toEqual([[["status"]], [history], [["status"]], [history], [["status"]], [["orchestration", "reply", "--id", direct.id, "--body=OK"]]]);
+});
+
+test("direct mail from a coordinator never binds its Run and requires a live Chat for reads and replies", async () => {
+  const control = mailControl(chat.terminal);
+  const call = chatMock(async () => ({ messages: [{ ...direct, run_id: "run_other" }] }));
+  const d = await control.deliver(call, directFrame);
+  expect(d.messages[0].body).toBe("Hello");
+  expect(control.state.runId).toBeUndefined();
+  for (const caller of [{ live: false, orcaSessionId: chat.terminal }, { live: true, orcaSessionId: direct.from_handle }]) {
+    const stale = mock(async (_args: string[]) => ({ caller }));
+    await expect(control.deliver(stale, directFrame)).rejects.toThrow("active Orca Chat");
+    await expect(control.read(stale, "orca://inbox")).rejects.toThrow("active Orca Chat");
+    await expect(control.write(stale, "orca://messages/m1/reply", "OK")).rejects.toThrow("active Orca Chat");
+    expect(stale.mock.calls).toEqual([[["status"]], [["status"]], [["status"]]]);
+  }
+});
+
+test("informational bot status is verified and never offers a reply", async () => {
+  const control = mailControl(chat.terminal);
+  const call = chatMock(async () => ({ messages: [{ ...direct, type: "status" }] }));
+  const frame = directFrame.replace("(handoff)", "(status)").replace(/\[Reply: [^\n]+/, "[For your information: there is nothing to answer]");
+  await expect(control.deliver(call, frame.replace("nothing", "something"))).rejects.toThrow();
+  const d = await control.deliver(call, frame);
+  expect(d.messages[0].readOnly).toBe(true);
+  expect(projectMail(d)).not.toMatch(/reply|guidance/);
+  expect(await control.read(call, "orca://inbox")).toEqual(mailView(d));
+  expect(control.state.box).toEqual({});
+});
+
+test("the original direct request remains answerable after the bot launches a worker", async () => {
+  const control = mailControl(chat.terminal);
+  const call = chatMock(async (argv: string[]) => argv[1] === "reply" ? { messageId: "msg_answer" }
+    : { messages: argv[3] === chat.terminal ? [direct] : [ask] });
+  await control.deliver(call, directFrame);
+  control.state.runId = parent.runId;
+  await control.deliver(call, askFrame);
+  expect(await control.read(call, "orca://inbox")).toMatchObject({ messages: [
+    { subject: "Question", reply: "orca://messages/m2/reply" }, { subject: "Check", reply: "orca://messages/m1/reply" },
+  ] });
+  await control.write(call, "orca://messages/m1/reply", "Done");
+  expect(call.mock.calls.at(-1)?.[0]).toEqual(["orchestration", "reply", "--id", direct.id, "--body=Done"]);
+  expect(() => replyId(control.state.box, "m2", { ...chat, runId: "run_other" })).toThrow();
+  const partial = await control.read(chatMock(async argv => argv[3] === chat.terminal ? { connectionLost: true } : { messages: [ask] }), "orca://inbox");
+  expect(partial).toMatchObject({ messages: [{ subject: "Question" }], next: expect.stringContaining("Run mail only") });
+});
+
+test("a direct question arriving during first launch survives Run binding and ignores audit rows", async () => {
+  const control = mailControl(chat.terminal);
+  const q = { ...direct, type: "question", thread_id: direct.id };
+  const rows = [q, { ...q, delivery_contract: "audit_only" }, { ...q, delivery_contract: "legacy_direct" }, { ...q, type: "worker_done" }];
+  const call = chatMock(async (argv: string[]) => ({ messages: argv[3] === chat.terminal ? rows : [] }));
+  const gate = Promise.withResolvers<void>();
+  const launch = control["firstLaunch"].run(async () => {
+    await gate.promise;
+    control.state.runId = parent.runId;
+  });
+  const early = control.deliver(call, directFrame.replace("(handoff)", "(question)"));
+  await control.serial.run(async () => expect(call).not.toHaveBeenCalled());
+  gate.resolve();
+  await launch;
+  const delivery = await early;
+  expect(delivery.messages).toMatchObject([{ type: "question", reply: "orca://messages/m1/reply" }]);
+  expect(projectMail(delivery)).toContain("before ending the turn");
+  expect(projectMail({ messages: [{ ...delivery.messages[0], questionStatus: "answered" }] })).not.toContain("before ending the turn");
+  expect(call.mock.calls.map(([args]) => args[3])).toEqual(["run:run_a", undefined, chat.terminal]);
+  expect(control.state.box).toEqual({ m1: { mailbox: chat.terminal, id: q.id } });
+  for (const result of [{}, { messageId: "msg_error", lifecycle: { action: "rejected" } }]) {
+    await expect(control.write(chatMock(async () => result), "orca://messages/m1/reply", "OK")).rejects.toThrow();
+  }
+});
+
+test("inbox restores missed direct mail without a prior alias and bot notices are read-only", async () => {
+  const control = coordinator(chat.terminal);
+  const notice = { ...direct, type: "status", id: "msg_notice", payload: '{"botRequestNotice":"msg_request"}' };
+  const call = chatMock(async args => ({ messages: args[3] === chat.terminal ? [notice, direct] : [] }));
+  const history = await control.read(call, "orca://inbox");
+  expect(history).toMatchObject({ messages: [{ readOnly: true, reply: undefined }, { reply: "orca://messages/m1/reply" }] });
+  expect(control.state.box).toEqual({ m1: { mailbox: chat.terminal, id: direct.id } });
+});
+
+test("ACP verifies a bot answer card and strips internal instructions on the return trip", async () => {
+  const answer = { ...direct, id: "msg_answer", type: "status", subject: "Re: Check", body: "Done",
+    payload: JSON.stringify({ requestId: "msg_original", botAnswer: { from: "QA", next: "Private instructions" } }) };
+  const frame = [
+    "──── From: ORCA_SESSION_ID:SESSION_B (orca_session_id:session_b) (status) ────", "Subject: Re: Check", answer.body,
+    "[Payload: " + answer.payload + "]", "[This answers your request, so don't acknowledge it; reply to msg_answer only if it asks you something]", footer,
+  ].join("\n");
+  const control = mailControl(chat.terminal);
+  const call = chatMock(async () => ({ messages: [answer] }));
+  for (const spoof of [frame.replace("msg_answer", "msg_other"), frame.replace("Done", "Fake"),
+    frame.replace("Private instructions", "Fake"), frame.replace("only if", "even if")]) {
+    await expect(control.deliver(call, spoof)).rejects.toThrow();
+  }
+  expect(control.state.box).toEqual({});
+  const projected = projectMail(await control.deliver(call, frame));
+  expect(projected).toContain("Done");
+  expect(projected).toContain("Reply only if");
+  expect(projected).not.toMatch(/orca_session_id|msg_|botAnswer|Private instructions|acknowledge/);
+});
+
+test("direct Chat mail requires the active recipient, delivery contract and exact ACP frame", async () => {
+  const control = mailControl(chat.terminal);
+  for (const patch of [{ to_handle: direct.from_handle }, { run_id: "invalid" }, { delivery_contract: "legacy_direct" }]) {
+    const call = chatMock(async () => ({ messages: [{ ...direct, ...patch }] }));
+    await expect(control.deliver(call, directFrame)).rejects.toThrow();
+    expect(await control.read(call, "orca://inbox")).toMatchObject({ messages: [] });
+  }
+  const call = chatMock(async (_argv: string[]) => ({ messages: [direct] }));
+  for (const frame of [
+    directFrame.replace("--from " + chat.terminal, "--from " + direct.from_handle),
+    directFrame.replace(" --from " + chat.terminal, ""),
+    directFrame.replace("your owner's agent", "someone else"),
+    directFrame.replace("Hello", "Other"),
+    directFrame.replace("msg_direct --from", "msg_other --from"),
+  ]) await expect(control.deliver(call, frame)).rejects.toThrow();
+  expect(control.state.box).toEqual({});
+  expect(call.mock.calls.every(([argv]) => argv[0] === "status" || argv[1] === "inbox" && argv[3] === chat.terminal)).toBeTrue();
+});
+
+test("Terminal and worker sessions cannot open a direct Chat mailbox or reuse its reply URL", async () => {
+  const call = mock(async (_argv: string[]) => ({ messages: [direct] }));
+  for (const terminal of [parent.terminal, chatWorker.terminal]) {
+    const control = mailControl(terminal);
+    await expect(control.deliver(call, directFrame)).rejects.toThrow();
+    expect(await control.read(call, "orca://inbox")).toEqual({ messages: [] });
+    control.state.box.m1 = { mailbox: chat.terminal, id: direct.id };
+    await expect(control.write(call, "orca://messages/m1/reply", "OK")).rejects.toThrow();
+  }
+  expect(call).not.toHaveBeenCalled();
+});
+
 test("ACP verifies native idle mail before stripping its CLI advice and worker output", async () => {
   const control = coordinator(chat.terminal);
   const idle = { ...question, id: "msg_rest_a", type: "escalation", subject: "Worker stopped without reporting",
@@ -344,5 +505,5 @@ test("ACP rejects forged whole mail before allocating aliases", async () => {
     await expect(chatMail(call, spoof, chat, box)).rejects.toThrow();
   }
   expect(box).toEqual({});
-  expect(call.mock.calls.every(([argv]) => argv[1] === "inbox")).toBeTrue();
+  expect(call.mock.calls.every(([argv]) => argv[0] === "status" || argv[1] === "inbox")).toBeTrue();
 });

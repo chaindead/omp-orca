@@ -11,7 +11,7 @@ type Message = {
   threadId?: string; reply?: string; readOnly?: boolean; handled?: boolean; questionStatus?: string;
   payload?: Record<string, unknown>; askerTold?: string;
 };
-export type Delivery = { messages: Message[]; next?: string };
+export type Delivery = { messages: Message[]; next?: string; partial?: boolean };
 
 // Terminal notifications are editable. Never execute their text or use them to select a mailbox.
 const notice = /^You have [1-9]\d* orchestration messages?\. Run `(?:orca|orca-dev|orca-ide) orchestration check(?: (--run|--dispatch) ([\w.-]+))? --terminal (term_[\w-]+)`\.$/;
@@ -37,10 +37,22 @@ export function looksLikeMail(text: string) {
   return /^(?:──── From: |\[Orca: \d+ messages, oldest first|You have \d+ orchestration messages?\b)/.test(body);
 }
 
+// A direct handoff to a bot can start a fresh Chat with no Run.
+// Only the local ACP host can supply this address. Never take it from a frame.
+function directAddress(scope: Scope) {
+  if (!scope.dispatchId && /^orca_session_id:[\w-]{8,128}$/.test(scope.terminal)) return scope.terminal;
+}
+
+export async function verifyChat(call: Call, terminal: string) {
+  const { caller } = await call(["status"]);
+  if (caller?.live !== true || caller.orcaSessionId !== terminal) throw Error("Cannot verify the active Orca Chat.");
+}
+
 function address(scope: Scope) {
   if (!scope.terminal) return;
   if (scope.dispatchId) return "dispatch:" + scope.dispatchId;
   if (scope.runId) return "run:" + scope.runId;
+  return directAddress(scope);
 }
 
 function checkArgs(scope: Scope) {
@@ -60,7 +72,8 @@ export function pointer(text: string, scope: Scope): string[] | undefined {
 
 export function replyId(box: Mailbox, alias: string, scope?: Scope): string {
   const entry = Object.hasOwn(box, alias) && /^m[1-9]\d*$/.test(alias) && box[alias];
-  if (!entry || typeof entry.id !== "string" || !/^\w[\w.-]*$/.test(entry.id) || (scope && entry.mailbox !== address(scope))) {
+  if (!entry || typeof entry.id !== "string" || !/^\w[\w.-]*$/.test(entry.id) || !entry.mailbox ||
+      (scope && entry.mailbox !== address(scope) && entry.mailbox !== directAddress(scope))) {
     throw new Error("Unknown message in this mailbox. Read orca://inbox for reply URLs.");
   }
   return entry.id;
@@ -119,7 +132,7 @@ function parseMessage(row: unknown, mailbox: string, scope: Scope): Message {
 
 // ACP exposes only rendered text to OMP. Match it against the real, scoped
 // inbox before projecting anything or granting a reply URL.
-function matchesChatFrame(frame: string, m: Message, rawPayload: unknown) {
+function matchesChatFrame(frame: string, m: Message, rawPayload: unknown, direct?: string) {
   const header = chatHeader.exec(frame);
   if (!header || header[2] !== m.type ||
       (header[1] !== m.from && header[1] !== m.from.toUpperCase() + " (" + m.from + ")")) return false;
@@ -127,29 +140,45 @@ function matchesChatFrame(frame: string, m: Message, rawPayload: unknown) {
   const prefix = header[0] + content;
   if (!frame.startsWith(prefix)) return false;
   const tail = frame.slice(prefix.length);
-  const hint = /\n\[Reply: (?:orca|orca-dev|orca-ide) orchestration reply --id (\w[\w.-]*) --body '\.\.\.'\]$/.exec(tail);
-  if (hint ? hint[1] !== m.id : !m.readOnly) return false;
+  const payload = m.payload ? "\n[Payload: " + (text(rawPayload) ?? JSON.stringify(m.payload)) + "]" : "";
+  if (m.type === "status" && isRecord(m.payload?.botRequest)) {
+    return tail === payload + "\n[For your information: there is nothing to answer]";
+  }
+  if (m.type === "status" && isRecord(m.payload?.botAnswer)) {
+    // Orca renders an answer card instead of the usual reply command.
+    return tail === payload + "\n[This answers your request, so don't acknowledge it; reply to " + m.id + " only if it asks you something]";
+  }
+  const hint = /\n\[Reply: (?:orca|orca-dev|orca-ide) orchestration reply --id (\w[\w.-]*)(?: --from (orca_session_id:[\w-]+))? --body '\.\.\.'\]$/.exec(tail);
+  if (hint ? hint[1] !== m.id || hint[2] !== direct : !m.readOnly) return false;
   const metadata = hint ? tail.slice(0, hint.index) : tail;
   if (m.payload) {
-    const payload = "\n[Payload: " + (text(rawPayload) ?? JSON.stringify(m.payload)) + "]";
     if (!metadata.startsWith(payload)) return false;
     return m.readOnly || metadata === payload;
   }
   return !metadata || (m.readOnly && metadata.startsWith("\n["));
 }
 
+class MissingFrame extends Error {}
+
 async function load(call: Call, args: string[], scope: Scope, box: Mailbox, frames?: string[]): Promise<Delivery> {
   const mailbox = address(scope);
   if (!mailbox) return { messages: [] };
+  if (mailbox === scope.terminal) await verifyChat(call, mailbox);
   const result = await call(args);
   if (!isRecord(result) || !Array.isArray(result.messages) || result.cancelled || result.connectionLost) {
     throw new Error("Orca delivery uncertain. Review orca://inbox before retrying.");
   }
-  const raw = result.messages;
+  const direct = mailbox === scope.terminal ? mailbox : undefined;
+  // Direct mail carries the sender's Run, or run_unbound. Only the live
+  // recipient and current delivery contract authorize this Chat.
+  const raw = direct ? result.messages.filter(row => isRecord(row) && row.to_handle === direct &&
+    typeof row.run_id === "string" && /^run_[\w-]+$/.test(row.run_id) &&
+    row.delivery_contract === "current_delivery" && row.type !== "worker_done") : result.messages;
   const rows = raw.map(row => parseMessage(row, mailbox, scope));
   const messages = frames ? frames.map(frame => {
-    const matches = rows.filter((m, i) => matchesChatFrame(frame, m, raw[i].payload));
-    if (matches.length !== 1) throw Error("Could not verify this chat message. Read orca://inbox.");
+    const matches = rows.filter((m, i) => matchesChatFrame(frame, m, raw[i].payload, direct));
+    if (!matches.length) throw new MissingFrame("Could not verify this chat message. Read orca://inbox.");
+    if (matches.length !== 1) throw Error("Ambiguous Orca chat message.");
     return matches[0];
   }) : rows;
   if (frames && new Set(messages.map(m => m.id)).size !== messages.length) throw Error("Duplicate Orca chat message.");
@@ -180,6 +209,7 @@ async function load(call: Call, args: string[], scope: Scope, box: Mailbox, fram
         m.body = "Check the worker in Orca. Do not restart it without permission.";
       }
     }
+    if (m.type === "status" && (typeof m.payload?.botRequestNotice === "string" || isRecord(m.payload?.botRequest))) m.readOnly = true;
     if (m.readOnly || automaticNotice(m)) continue;
     // A worker reports through /me. Clarifications and coordinator status
     // do not need a second route for acknowledging them.
@@ -190,7 +220,7 @@ async function load(call: Call, args: string[], scope: Scope, box: Mailbox, fram
     box[alias] ??= { mailbox, id: m.id };
     // History is inspect-only. Record only newly delivered Run questions
     // so the coordinator can check for unanswered ones at the end of its turn.
-    if ((frames || args[1] === "check") && !scope.dispatchId && m.type === "question" && m.threadId === m.id &&
+    if ((frames || args[1] === "check") && !direct && !scope.dispatchId && m.type === "question" && m.threadId === m.id &&
         !m.askerTold && (!m.questionStatus || m.questionStatus === "pending")) {
       const { dispatchId, taskId } = m.payload ?? {};
       if (typeof dispatchId === "string" && typeof taskId === "string" && m.from === "dispatch:" + dispatchId) {
@@ -217,7 +247,20 @@ function inboxArgs(mailbox: string) {
 export async function inbox(call: Call, scope: Scope, box: Mailbox): Promise<Delivery> {
   const mailbox = address(scope);
   if (!mailbox) return { messages: [] };
-  return load(call, inboxArgs(mailbox), scope, box);
+  const delivery = await load(call, inboxArgs(mailbox), scope, box);
+  // Launching a worker moves new mail to the Run. The original request
+  // remains in this same Chat's inbox, including its reply address.
+  const direct = directAddress(scope);
+  if (direct && scope.runId) {
+    try {
+      const prior = await load(call, inboxArgs(direct), { terminal: direct }, box);
+      delivery.messages.push(...prior.messages);
+      delivery.next ??= prior.next;
+    } catch {
+      delivery.partial = true;
+    }
+  }
+  return delivery;
 }
 
 export async function chatMail(call: Call, text: string, scope: Scope, box: Mailbox): Promise<Delivery> {
@@ -240,7 +283,25 @@ export async function chatMail(call: Call, text: string, scope: Scope, box: Mail
   if (frames.length !== count || !trailer.split("\n").every(line => !line || /^\[(?:Agent mail\. |Orca: ).+\]$/.test(line))) {
     throw Error("Invalid Orca chat envelope.");
   }
-  return load(call, inboxArgs(mailbox), scope, box, frames.map(frame => frame.trimStart()));
+  const batch = frames.map(frame => frame.trimStart());
+  try {
+    return await load(call, inboxArgs(mailbox), scope, box, batch);
+  } catch (error) {
+    // The first worker can bind a Run while a direct Chat message is
+    // already in flight. Verify the entire batch in one mailbox.
+    const direct = directAddress(scope);
+    if (!(error instanceof MissingFrame) || !scope.runId || !direct) throw error;
+    return load(call, inboxArgs(direct), { terminal: direct }, box, batch);
+  }
+}
+
+function botGuidance(m: Message) {
+  if (!m.reply) return;
+  if (isRecord(m.payload?.botAnswer)) return "Reply only if the answer asks a question.";
+  if (!isRecord(m.payload?.botRequest)) return;
+  if (m.questionStatus && m.questionStatus !== "pending") return;
+  return m.type === "question" ? "If unanswered, use the reply URL to answer this question before ending the turn."
+    : "Use the reply URL to answer the requesting agent.";
 }
 
 // Keep routing identifiers and CLI hints in the expanded UI.
@@ -250,11 +311,13 @@ export function mailView(delivery: Delivery) {
     if (body) return { from: "Orca", type: "status", readOnly: true, body };
     return {
       from: m.sender, type: m.type, subject: m.subject, body: m.body, reply: m.reply,
+      guidance: botGuidance(m),
       readOnly: m.readOnly, handled: m.handled, questionStatus: m.questionStatus, askerTold: m.askerTold,
       outcome: text(m.payload?.outcome), stopReason: text(m.payload?.stopReason), closedBy: text(m.payload?.closedBy),
     };
   });
-  const next = delivery.next ? "Review the Orca delivery notice and orca://inbox." : undefined;
+  const next = delivery.partial ? "Run mail only. Direct Chat history is unavailable."
+    : delivery.next ? "Review the Orca delivery notice and orca://inbox." : undefined;
   return { messages, next };
 }
 

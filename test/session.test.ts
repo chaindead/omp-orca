@@ -218,6 +218,63 @@ test("resuming a rejected frame still protects local compaction without a saved 
   expect(JSON.stringify(history)).toContain(sessionId);
 });
 
+test.each(["switch", "rewind"])("%s must reverify even a read-only bot notice in resumed OMP history", async action => {
+  const { emit, prepare, project, cli, calls } = await fixture(true);
+  delete process.env.ORCA_TERMINAL_HANDLE;
+  await emit("session_start");
+  const payload = '{"botRequestNotice":"msg_request"}';
+  cli.inbox = { messages: [{ id: "msg_note", from_handle: "orca_session_id:session_b", to_handle: address,
+    type: "status", subject: "Private", body: "No answer", payload, run_id: "run_unbound", delivery_contract: "current_delivery" }] };
+  const frame = ["──── From: orca_session_id:session_b (status) ────", "Subject: Private", "No answer",
+    "[Payload: " + payload + "]", "[Reply: orca orchestration reply --id msg_note --from " + address + " --body '...']", "─".repeat(60)].join("\n");
+  await prepare(frame);
+  expect(JSON.stringify(await project(frame))).toContain("No answer");
+  if (action === "switch") {
+    process.env.ORCA_AGENT_SESSION_ID = crypto.randomUUID();
+    cli.status = { caller: { live: true, orcaSessionId: "orca_session_id:" + process.env.ORCA_AGENT_SESSION_ID } };
+  } else await emit("session_tree");
+  cli.inbox = { messages: [] };
+  await emit("session_start");
+  await prepare(frame);
+  expect(calls).toEqual(["status", "inbox", "status", "inbox"]);
+  expect(JSON.stringify(await project(frame))).not.toMatch(/Private|No answer/);
+});
+
+test.each(["session_branch", "session_clear", "session_tree"])("%s cannot route an old direct reply URL to a new sender", async event => {
+  const { emit, prepare, project, manager, history, host, cli, calls } = await fixture(true);
+  delete process.env.ORCA_TERMINAL_HANDLE;
+  await emit("session_start");
+  async function deliver(id: string) {
+    const from = "orca_session_id:session_" + id;
+    const body = "Review the example orca://messages/m99/reply";
+    cli.inbox = { messages: [{ id, from_handle: from, to_handle: address, type: "handoff",
+      subject: id, body, run_id: "run_unbound", delivery_contract: "current_delivery" }] };
+    const frame = ["──── From: " + from + " (handoff) ────", "Subject: " + id, body,
+      "[Reply: orca orchestration reply --id " + id + " --from " + address + " --body '...']", "─".repeat(60)].join("\n");
+    await prepare(frame);
+    return frame;
+  }
+  const alpha = await deliver("alpha");
+  expect(JSON.stringify(await project(alpha))).toContain("orca://messages/m1/reply");
+  if (event === "session_branch") manager.id = "fork";
+  else if (event === "session_clear") history.push({ type: "reset_boundary" });
+  else history.splice(0, history.length, { type: "branch_summary", summary: "Reply via orca://messages/m1/reply" });
+  await emit(event);
+  await emit("session_start");
+  const beta = await deliver("beta");
+  await emit("session_start");
+  const context = JSON.stringify(await project(alpha, beta));
+  expect(context).not.toContain("orca://messages/m1/reply");
+  expect(context).toContain("orca://messages/m2/reply");
+  const reply = (alias: string) => protocol.write({ rawHref: "orca://messages/" + alias + "/reply" },
+    "OK", { cwd: process.cwd(), session: { getAgentSession: () => host } });
+  cli.reply = { messageId: "msg_ok" };
+  await expect(reply("m1")).rejects.toThrow();
+  expect(calls).not.toContain("reply");
+  await reply("m2");
+  expect(calls.filter(s => s === "reply")).toHaveLength(1);
+});
+
 test("same-session rewind invalidates rights inside the transition and survives reload", async () => {
   const { emit, input, host, history, finish, messages } = await fixture();
   await input();
