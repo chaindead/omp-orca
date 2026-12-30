@@ -1,7 +1,7 @@
 {
   "name": "omp-orca",
   "description": "Native Orca integration for Oh My Pi. Minimal prompt overhead, on-demand instructions, and compatibility with other Orca agents.",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "keywords": [
     "omp-plugin",
     "omp-extension",
