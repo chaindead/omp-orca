@@ -31,7 +31,7 @@ export default function fixture(api: ExtensionAPI) {
           (typeof m.content === "string" ? m.content : m.content.map(b => b.type === "text" ? b.text : "").join("")).endsWith(audit.task.replace("<system-", "&lt;system-")));
         const results = JSON.stringify(messages.filter(m => m.role === "toolResult").map(m => m.content));
         turns.push({
-          guide: all.split(guide).length - 1, worker: all.split(block).length - 1,
+          guide: all.split(JSON.stringify(guide).slice(1, -1)).length - 1, worker: all.split(block).length - 1,
           extraDeveloper: messages.some((m, i) => m.role === "developer" && i !== worker),
           beforeTask: worker >= 0 && assignments.length === 1 && messages[worker + 1] === assignments[0],
           unverified: all.includes("Unverified Orca assignment."), task: assignments.length === 1,

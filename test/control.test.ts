@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { hints } from "../src/guide";
 import type { State } from "../src/control";
 
 // Sequential calls with already valid input. The installed-OMP tests exercise
@@ -329,4 +330,63 @@ test("unsent operations are refused without erasing uncertainty about earlier at
     await expect(call(["orchestration", "ask"])).rejects.toMatchObject({ refused: true });
     await expect(call(["orchestration", "send", "--retry-request", "req"])).rejects.toMatchObject({ refused: false });
   }
+});
+
+test("mark only the exact current checkout and leave links unchanged when verification fails", async () => {
+  const { control } = coordinator();
+  const setup = { repoId: "repo", setupState: "ready", hostId: "local", displayName: "demo" };
+  const checkout = (id: string, path: string) => ({
+    ...setup, id, branch: "refs/heads/" + id, path, identity: { key: id, executionHostId: "local" },
+    address: { environment: "local", worktree: "identity:" + id },
+  });
+  const main = checkout("main", process.cwd()), other = checkout("first", "/unrelated");
+  const worktrees = [other, main];
+  const list = async (worktree: unknown) => String(await control.read(async args => {
+    if (args[1] === "setups") return { setups: [setup] };
+    if (args[1] === "list") return { worktrees };
+    if (worktree instanceof Error) throw worktree;
+    return { worktree };
+  }, "orca://projects")).split("\n\n")[0];
+  const prior = process.env.ORCA_WORKTREE_ID;
+  try {
+    process.env.ORCA_WORKTREE_ID = other.id;
+    expect(await list(main)).not.toContain("[current]");
+    process.env.ORCA_WORKTREE_ID = main.id;
+    const initial = await list(main);
+    expect(initial.split("\n")[1]).toMatch(/^- \[current\].*main.*demo-2\/workers/);
+    const unmarked = initial.replace("[current] ", "");
+    for (const entry of [other, null, new Error("unavailable"), { ...main, repoId: "foreign" },
+      { ...main, address: other.address }, { ...main, branch: "moved" }, { ...main, hostId: "remote" }]) {
+      expect(await list(entry)).toBe(unmarked);
+    }
+    worktrees.push({ ...other, id: main.id, identity: { ...main.identity, key: "ambiguous" } });
+    expect(await list(main)).not.toContain("[current]");
+  } finally {
+    if (prior === undefined) delete process.env.ORCA_WORKTREE_ID;
+    else process.env.ORCA_WORKTREE_ID = prior;
+  }
+});
+
+test("reply and question failures discourage resending and preserve reconciliation", async () => {
+  const { control, call, routes, calls } = coordinator();
+  await control.deliver(call, runNotice);
+  routes.reply = {};
+  await expect(control.write(call, "orca://messages/m1/reply", "Go")).rejects.toThrow(hints.sendFailure);
+  expect(calls.filter(args => args[1] === "reply")).toHaveLength(1);
+  const worker = fixture();
+  worker.routes.ask = new OrcaError("Lost", "req_lost");
+  await expect(worker.control.write(worker.call, "orca://me/ask", "Choose")).rejects.toThrow(hints.sendFailure);
+  expect(worker.state.waitingRequest).toBe("req_lost");
+});
+
+test("different projects sharing a display name expose their checkout paths even on different branches", async () => {
+  const { control } = coordinator();
+  const setups = ["one", "two"].map(repoId => ({ repoId, setupState: "ready", hostId: "local", displayName: "portal" }));
+  const worktrees = setups.map(({ repoId, hostId }, i) => ({
+    repoId, hostId, id: repoId, branch: i ? "release" : "main", path: "/" + repoId + "/portal",
+    identity: { key: repoId, executionHostId: "local" },
+  }));
+  const listing = await control.read(async () => ({ worktrees, setups }), "orca://projects");
+  expect(listing).toMatch(/main.*\/one\/portal.*orca:\/\/projects\/portal\/workers/);
+  expect(listing).toMatch(/release.*\/two\/portal.*orca:\/\/projects\/portal-2\/workers/);
 });

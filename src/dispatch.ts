@@ -1,4 +1,5 @@
-import { isAbsolute } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import type { Call } from "./cli";
 import { diagnostic, visible } from "./view";
@@ -89,6 +90,29 @@ export async function projects(call: Call, aliases = new Map<string, string>()):
   return entries;
 }
 
+// "current" resolves the caller's directory. It is independent of the focused tab.
+// A missing or ambiguous identity must not stop discovery or change a launch URL.
+export async function currentTarget(call: Call, targets: Target[], cwd: string, assignedId?: string) {
+  if (!targets.length) return;
+  try {
+    const { worktree: tree } = await call(["worktree", "current"], 2_000);
+    if (!tree || tree.hostId !== "local" || tree.isArchived || tree.isBare ||
+        (assignedId && tree.id !== assignedId) ||
+        (process.env.ORCA_WORKTREE_ID && tree.id !== process.env.ORCA_WORKTREE_ID)) return;
+    const matches = targets.filter(t => t.worktreeId === tree.id);
+    const [target] = matches;
+    if (matches.length !== 1 || target.repoId !== tree.repoId || target.path !== tree.path ||
+        target.branch !== (tree.branch ?? "") || tree.address?.environment !== "local" ||
+        tree.address.worktree !== target.selector) return;
+    const subdir = relative(realpathSync(target.path), realpathSync(cwd));
+    if (isAbsolute(subdir) || subdir === ".." || subdir.startsWith(".." + sep)) return;
+    return target;
+  } catch {
+    // Older Orca versions or a directory outside an indexed workspace.
+    return;
+  }
+}
+
 async function verifyTarget(call: Call, target: Target) {
   const { worktree: tree } = await call(["worktree", "show", "--worktree", target.selector]);
   if (tree?.id !== target.worktreeId || tree.repoId !== target.repoId || tree.hostId !== "local" || tree.isArchived || tree.isBare ||
@@ -145,7 +169,8 @@ function receiptPatch(receipt: any, expectedRun?: string, keepOpen = false): Wor
     mode: mode === "terminal" || mode === "structured" ? mode : undefined,
     ...retention(receipt.keptOpen === true ? true : keepOpen ? false : undefined),
     state: stateOf(receipt.workerOutcome ?? state),
-    stage: receipt.failedStage ?? receipt.stage,
+    stage: receipt.failedStage ?? (receipt.workerOutcome === "failed" || receipt.workerOutcome === "succeeded"
+      ? "settled" : receipt.stage),
     reason: receipt.lastError || receipt.warning ? diagnostic(receipt.lastError ?? receipt.warning) : undefined,
   };
 }

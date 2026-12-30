@@ -2,6 +2,7 @@ import { jsx } from "@oh-my-pi/pi-tui";
 import { isRecord, sanitizeText, tryParseJson } from "@oh-my-pi/pi-utils";
 
 import type { Call } from "./cli";
+import { hints } from "./guide";
 import { encode } from "./view";
 export type Scope = { terminal: string; runId?: string; dispatchId?: string; creatorDispatchId?: string };
 type Question = { dispatchId: string; taskId: string };
@@ -10,6 +11,7 @@ type Message = {
   id: string; type: string; from: string; sender?: string; subject?: string; body?: string;
   threadId?: string; reply?: string; readOnly?: boolean; handled?: boolean; questionStatus?: string;
   payload?: Record<string, unknown>; askerTold?: string;
+  hint?: "question" | "helperQuestion" | "settled";
 };
 export type Delivery = { messages: Message[]; next?: string; partial?: boolean };
 
@@ -305,13 +307,14 @@ function botGuidance(m: Message) {
 }
 
 // Keep routing identifiers and CLI hints in the expanded UI.
-export function mailView(delivery: Delivery) {
+export function mailView(delivery: Delivery, live = true) {
   const messages = delivery.messages.map(m => {
     const body = automaticNotice(m);
     if (body) return { from: "Orca", type: "status", readOnly: true, body };
     return {
       from: m.sender, type: m.type, subject: m.subject, body: m.body, reply: m.reply,
-      guidance: botGuidance(m),
+      guidance: botGuidance(m) ?? (live && m.hint && !m.payload?.botRequest && !m.payload?.botAnswer
+        ? hints[m.hint] : undefined),
       readOnly: m.readOnly, handled: m.handled, questionStatus: m.questionStatus, askerTold: m.askerTold,
       outcome: text(m.payload?.outcome), stopReason: text(m.payload?.stopReason), closedBy: text(m.payload?.closedBy),
     };
@@ -321,8 +324,8 @@ export function mailView(delivery: Delivery) {
   return { messages, next };
 }
 
-export function projectMail(delivery: Delivery): string {
-  return encode(mailView(delivery));
+export function projectMail(delivery: Delivery, live = true): string {
+  return encode(mailView(delivery, live));
 }
 
 export function renderMail(delivery: Delivery, expanded: boolean) {

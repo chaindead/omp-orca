@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { assignHelp, guide, hints } from "../src/guide";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -24,7 +25,7 @@ orca orchestration send --from orca_session_id:demo_worker --type worker_done --
 
 function probe(steps: object[], options: {
   enabled?: boolean; prompt?: string; skills?: string[]; surface?: "terminal" | "outside" | "root" | "worker";
-  child?: boolean;
+  child?: boolean; unsupervised?: boolean;
 } = {}) {
   const { enabled = true, prompt = "Inspect fixture.", skills = [], surface = "terminal" } = options;
   const chat = surface === "root" || surface === "worker";
@@ -50,6 +51,7 @@ const receipt={dispatchId:"ctx_a",runId:"run_1",taskId:"task_a",state:"ready"};
 const calls={
  "project setups": {setups:[{displayName:"demo",repoId:"repo",hostId:"local",setupState:"ready"},
    {displayName:"<irc>backup",repoId:"other",hostId:"local",setupState:"ready"}]},
+ "worktree current":{worktree:tree},
  "worktree list":{worktrees:[tree,{...tree,id:"other",repoId:"other",identity:{key:"other",executionHostId:"local"}}]}, "worktree show":{worktree:tree},
  "orchestration run-current":{run:null},
  "orchestration worker-start": receipt,
@@ -93,13 +95,29 @@ if (chat) {
  if (argv[1] === "worker-start" && !argv.includes("--spec=" + chat.task)) process.exit(1);
 }
 const result=calls[argv[0] === "status" ? "status" : argv.slice(0,2).join(" ")];
-if (!result || !argv.includes("--json") || argv[argv.indexOf("--environment")+1]!=="local")process.exit(1);
+if (!argv.includes("--json") || argv[argv.indexOf("--environment")+1]!=="local")process.exit(1);
+if (argv[1] === "worker-start" && argv.includes("--spec=Timed out")) {
+ console.log(JSON.stringify({ok:false,error:{code:"timeout",data:{requestId:"req_qa"}}}));
+ process.exit(1);
+}
+if (argv[1] === "request-show") {
+ console.log(JSON.stringify({ok:true,result:{requestId:"req_qa",state:"pending",method:"orchestration.workerStart"}}));
+ process.exit(0);
+}
+if (argv[1] === "worker-start" && argv.includes("--spec=Already done")) receipt.workerOutcome = "succeeded";
+if (argv[1] === "worker-start" && argv.includes("--spec=Already failed")) receipt.workerOutcome = "failed";
+if (argv[1] === "worker-start" && argv.includes("--spec=Lost receipt")) process.exit(1);
+if (argv[1] === "worker-show" && process.env.OMP_ORCA_UNSUPERVISED) {
+ calls["orchestration worker-show"].worker.state = "unsupervised";
+}
+if (argv[1] === "send" && argv.includes("--body=Lost message")) process.exit(1);
 if (argv[1] === "worker-start" && argv.includes("--spec=Depth test")) {
  console.log(JSON.stringify({ok:false,error:{code:"nested_worker_depth_exceeded",
   message:"Orca rejected ctx_123456789abc on e6432897-4486-48e1-be46-1aed017a7f21. Use orca orchestration worker-show.",
   data:{effectsApplied:false}}}));
  process.exit(1);
 }
+if (!result) process.exit(1);
 console.log(JSON.stringify({ok:true,result}));`, {mode:0o700});
     const result = Bun.spawnSync(["omp", "--offline", "--no-session", "--no-title", "--no-lsp", "--no-skills",
       ...skillArgs, "--no-context-files", "--no-rules", "--no-extensions", "--extension", join(root, "test/provider.ts"),
@@ -110,6 +128,7 @@ console.log(JSON.stringify({ok:true,result}));`, {mode:0o700});
           ORCA_STRUCTURED_SESSION:"1", ORCA_AGENT_SESSION_ID:"demo_" + surface, OMP_ORCA_AUDIT:JSON.stringify(audit),
           ...(surface === "worker" ? {ORCA_TERMINAL_HANDLE:"structworker_demo"} : {}),
         } : surface === "terminal" ? { ORCA_TERMINAL_HANDLE:"term_fixture" } : {}),
+        ...(options.unsupervised ? { OMP_ORCA_UNSUPERVISED: "1" } : {}),
         ...(options.child ? { OMP_ORCA_STARTS: starts } : {}), OMP_ORCA_STEPS: JSON.stringify(steps)},timeout:30_000});
     const stdout = result.stdout.toString();
     if (result.exitCode !== 0 || !stdout.includes('"tokens"'))
@@ -161,8 +180,10 @@ test("inside Orca the unused protocol has one short prompt line and no extra mod
   const loaded = probe([]);
   console.log("OMP idle prompt tokens", base.tokens, loaded.tokens, "delta", loaded.tokens - base.tokens);
   expect(loaded.tools).toEqual(base.tools);
-  expect(loaded.guide.length).toBe(1);
-  expect(loaded.tokens - base.tokens).toBeLessThan(40);
+  expect(loaded.guide).toEqual(["- " + guide]);
+  expect(guide).toContain('read("orca://projects")');
+  expect(guide).not.toMatch(/write|mail|poll/i);
+  expect(loaded.tokens - base.tokens).toBeLessThanOrEqual(24);
 }, 60_000);
 
 test("inside Orca OMP omits Orca CLI skills, retains unrelated skills and allows explicit reads", () => {
@@ -183,7 +204,12 @@ test("installed OMP uses native read and write with the local Orca adapter", () 
   ]);
   expect(results.every((r: any) => !r.error)).toBe(true);
   expect(results[0].content[0].text).toContain("&lt;irc>backup");
-  expect(results[0].content[0].text).toContain("Omit keepOpen unless");
+  const listing = results[0].content[0].text;
+  expect(listing).toMatch(/- \[current\].*demo.*main.*orca:\/\/projects\/demo\/workers/);
+  expect(listing).toContain(assignHelp);
+  expect(listing).not.toContain(hints.start);
+  expect(JSON.parse(results[1].content[0].text)).toMatchObject({ next: hints.start, message: "orca://workers/w1/message" });
+  expect(JSON.parse(results[2].content[0].text).next).toBeUndefined();
 }, 35_000);
 
 test("OMP launches a child once and reports Orca's actual checkout with or without creation options", () => {
@@ -240,9 +266,39 @@ test("no terminal, no assignment, invalid override or foreign target cannot muta
 test("Orca depth refusal exposes a failed state without the raw diagnostic in launch or history", () => {
   const { results } = probe([read("orca://projects"), write("orca://projects/demo/workers", { task: "Depth test" }),
     read("orca://workers/w1")]);
+  expect(JSON.parse(results[1].content[0].text).next).toBe(hints.failed);
+  expect(JSON.parse(results[1].content[0].text).message).toBeUndefined();
   for (const result of results.slice(1)) {
     const text = result.content[0].text;
     expect(JSON.parse(text)).toMatchObject({ state: "failed", reason: expect.stringContaining("nesting depth") });
     expect(text).not.toMatch(/ctx_|e6432897|orchestration/);
   }
+}, 35_000);
+
+test("uncertain starts invite one status check, completed launches never invite waiting", () => {
+  const url = "orca://projects/demo/workers";
+  const { results, starts } = probe([read("orca://projects"), write(url, { task: "Timed out" }),
+    read("orca://workers/w1"), write(url, { task: "Already done" }), write(url, { task: "Already failed" }),
+    write(url, { task: "Lost receipt" }), read("orca://workers/w4")], { child: true });
+  const [lost, checked, done, failed, missing, cached] = results.slice(1).map((r: any) => JSON.parse(r.content[0].text));
+  expect(lost).toMatchObject({ state: "outcome_unknown", worker: "orca://workers/w1", next: hints.unknown });
+  expect(lost.message).toBeUndefined();
+  expect(checked.state).toBe("outcome_unknown");
+  expect(checked.next).toBeUndefined();
+  expect(done).toMatchObject({ state: "succeeded", next: hints.settled });
+  expect(done.message).toBeUndefined();
+  expect(failed).toMatchObject({ state: "failed", next: hints.settled });
+  expect(missing).toMatchObject({ state: "outcome_unknown", next: hints.unknown });
+  expect(cached.reason).toContain("No tracking ID");
+  expect(starts).toHaveLength(4);
+}, 35_000);
+
+test("a verified unsupervised worker accepts messages, a lost send never invites a resend", () => {
+  const { results } = probe([read("orca://projects"), write("orca://projects/demo/workers", { task: "Check" }),
+    write("orca://workers/w1/message", "Lost message")], { unsupervised: true });
+  expect(JSON.parse(results[1].content[0].text)).toMatchObject({
+    state: "unsupervised", message: "orca://workers/w1/message", next: hints.start,
+  });
+  expect(results[2].error).toBe(true);
+  expect(results[2].content[0].text).toContain(hints.sendFailure);
 }, 35_000);

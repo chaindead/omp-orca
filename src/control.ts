@@ -1,10 +1,10 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Serial, isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
 import { accept, dispatchIdOf, verify, type Assignment } from "./assignment";
-import { launch, launchOptions, projects, refresh, type Target, type Worker } from "./dispatch";
+import { currentTarget, launch, launchOptions, projects, refresh, type Target, type Worker } from "./dispatch";
 import { answered, chatMail, inbox, pointer, mailView, receive, replyId, verifyChat, type Mailbox } from "./mail";
 import { OrcaError, type Call } from "./cli";
-import { assignHelp } from "./guide";
+import { assignHelp, hints } from "./guide";
 
 type Report = { subject: string; body: string; outcome: "succeeded" | "failed" };
 type Job = Worker & { name: string; project: string; creator?: string; result?: Report };
@@ -15,6 +15,7 @@ export type State = {
   box: Mailbox;
   assignment?: Assignment;
   seen: string[];
+  guided?: string[];
   waiting?: string;
   waitingRequest?: string;
   continuations: number;
@@ -48,6 +49,17 @@ function receiptId(result: unknown): string {
     if (typeof id === "string" && id) return id;
   }
   throw new Error("Missing Orca message receipt. Inspect your inbox before retrying.");
+}
+
+async function sendMessage(call: Call, args: string[]) {
+  try {
+    return receiptId(await call(args));
+  } catch (error) {
+    if (error instanceof OrcaError) {
+      throw new OrcaError(error.message + " " + hints.sendFailure, error.requestId, error.retryAllowed, error.refused);
+    }
+    throw new Error(hints.sendFailure, { cause: error });
+  }
 }
 
 function confirmed(receipt: unknown, a: Assignment, report: Report) {
@@ -125,8 +137,9 @@ export class Control {
     await this.save();
   }
 
-  private reports(d: Awaited<ReturnType<typeof receive>>) {
+  private reports(d: Awaited<ReturnType<typeof receive>>, live = false) {
     const jobs = this.owned().map(([, job]) => job);
+    const questions = new Map<typeof d.messages[number], Job>();
     for (const m of d.messages) {
       if (m.sender) continue;
       const { dispatchId, taskId, outcome } = m.payload ?? {};
@@ -139,7 +152,25 @@ export class Control {
       m.sender = job.name + " · " + job.project;
       if (report && (outcome === "failed" || outcome === "succeeded")) {
         job.result = { outcome, subject: m.subject ?? "", body: m.body ?? "" };
+        if (live && !job.creator) m.hint = "settled";
+      } else if (live && m.type === "question" && m.reply && !m.readOnly && !m.askerTold &&
+                 (!m.questionStatus || m.questionStatus === "pending") &&
+                 (!dispatchId || dispatchId === job.dispatchId) && (!taskId || taskId === job.taskId)) {
+        questions.set(m, job);
       }
+    }
+    // A later report in the same delivery supersedes a worker's question.
+    if (!live || this.state.waiting || this.state.pending) return;
+    for (const [message, job] of questions) {
+      if (!job.result && !terminalStates.has(job.state)) message.hint = job.creator ? "helperQuestion" : "question";
+    }
+    // A verified ACP message can be redelivered in a different batch or
+    // envelope. Inbox history neither grants nor consumes these hints.
+    for (const m of d.messages) {
+      if (!m.hint) continue;
+      const guided = this.state.guided ??= [];
+      if (guided.includes(m.id)) delete m.hint;
+      else guided.push(m.id);
     }
   }
 
@@ -214,8 +245,8 @@ export class Control {
       }
       await this.reconcileQuestion(call);
       const d = args ? await receive(call, args, scope, s.box) : await chatMail(call, text, scope, s.box);
-      this.reports(d);
       if (s.waiting && answered(d, s.waiting)) s.waiting = undefined;
+      this.reports(d, true);
       await this.save();
       return d;
     });
@@ -242,7 +273,13 @@ export class Control {
         await this.save();
       }
       this.targets = new Map(available.map(t => [t.assign, t]));
-      const rows = available.map(t => "- " + inline(t.name) + " · " + inline(t.checkout) + " → " + inline(t.assign));
+      const current = await currentTarget(call, available, this.cwd, s.assignment?.worktreeId);
+      const rows = available.map(t => {
+        const ambiguous = available.some(other => other.name === t.name && other.repoId !== t.repoId);
+        const path = ambiguous && t.checkout !== t.path ? " · " + inline(t.path) : "";
+        return (t === current ? "- [current] " : "- ") +
+          inline(t.name) + " · " + inline(t.checkout) + path + " → " + inline(t.assign);
+      });
       return rows.length ? rows.join("\n") + "\n\n" + assignHelp : "No local Orca checkouts available.";
     }
     if (s.assignment && !await this.active(call)) throw new Error("Orca assignment has ended.");
@@ -263,7 +300,14 @@ export class Control {
     if (!match) throw new Error("Unknown Orca resource. Read orca://projects to start.");
     const id = match[1];
     await this.update(call, id ? [id] : undefined);
-    if (id) return status(id, s.jobs[id]);
+    if (id) {
+      const job = s.jobs[id];
+      const result = status(id, job);
+      if (job.state === "outcome_unknown" && !job.dispatchId && !job.requestId) {
+        result.reason = "Saved state only. No tracking ID was returned. Check the launch in Orca.";
+      }
+      return result;
+    }
     return this.owned().map(([key, job]) => {
       const w = status(key, job);
       const line = [w.name, w.project, w.checkoutAtLaunch && "started on " + w.checkoutAtLaunch, w.state, w.mode,
@@ -306,7 +350,15 @@ export class Control {
       w.reason = error instanceof Error ? error.message : "Orca launch failed.";
     }
     await this.save();
-    return { ...status(alias, w), message: "orca://workers/" + alias + "/message" };
+    // A very fast worker may have reported before worker-start returned.
+    const receipt = status(alias, w);
+    if (w.result || w.state === "succeeded" || (w.state === "failed" && w.stage === "settled")) {
+      return { ...receipt, next: creator ? undefined : hints.settled };
+    }
+    if (w.state === "dispatched" || w.state === "unsupervised") {
+      return { ...receipt, message: receipt.worker + "/message", next: hints.start };
+    }
+    return { ...receipt, next: terminalStates.has(w.state) ? hints.failed : hints.unknown };
   }
 
   async write(call: Call, path: string, content: string) {
@@ -333,14 +385,14 @@ export class Control {
       await this.update(call, [worker[1]]);
       const job = s.jobs[worker[1]];
       if (!job?.dispatchId || job.creator !== a?.dispatchId || !["dispatched", "unsupervised"].includes(job.state)) throw new Error("No active worker at this address.");
-      await call(["orchestration", "send", "--to", "dispatch:" + job.dispatchId, "--type", "handoff", "--delivery", "immediate",
+      await sendMessage(call, ["orchestration", "send", "--to", "dispatch:" + job.dispatchId, "--type", "handoff", "--delivery", "immediate",
         "--subject", "Follow-up", "--body=" + content]);
       return { sent: true };
     }
     if (reply) {
       const id = replyId(s.box, reply[1], this.scope);
       if (s.box[reply[1]].mailbox === this.terminal) await verifyChat(call, this.terminal);
-      receiptId(await call(["orchestration", "reply", "--id", id, "--body=" + content]));
+      await sendMessage(call, ["orchestration", "reply", "--id", id, "--body=" + content]);
       return { replied: true };
     }
     if (!a) {
@@ -359,10 +411,9 @@ export class Control {
         s.waiting = "unconfirmed";
         await this.save();
         try {
-          const receipt = path.endsWith("/ask")
-            ? await call(["orchestration", "ask", ...from, "--question=" + content])
-            : await call(["orchestration", "send", ...from, ...ids, "--type", "escalation", "--subject", "Blocked", "--body=" + content]);
-          s.waiting = receiptId(receipt);
+          s.waiting = await sendMessage(call, path.endsWith("/ask")
+            ? ["orchestration", "ask", ...from, "--question=" + content]
+            : ["orchestration", "send", ...from, ...ids, "--type", "escalation", "--subject", "Blocked", "--body=" + content]);
         } catch (error) {
           if (error instanceof OrcaError) {
             if (error.refused) s.waiting = undefined;

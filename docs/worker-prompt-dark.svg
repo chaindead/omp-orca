@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="792" height="124" viewBox="-16 -6 792 124" role="img" aria-labelledby="title">
-  <title id="title">Default Orca instructions use 1,129 tokens. omp-orca instructions use 230.</title>
+  <title id="title">Default Orca instructions use 1,129 tokens. omp-orca instructions use 236.</title>
   <style>
     text { font: 550 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #f0f6fc }
     .count { font: 650 20px ui-monospace, Menlo, Consolas, monospace; text-anchor: end }
@@ -17,6 +17,6 @@
   <text class="count" x="755" y="35">1,129</text>
   <text x="0" y="91">omp-orca instructions</text>
   <rect class="track" x="267" y="76" width="380" height="16" rx="4"/>
-  <rect class="plugin" x="267" y="76" width="77.41" height="16" rx="4"/>
-  <text class="count plugin" x="755" y="91">230</text>
+  <rect class="plugin" x="267" y="76" width="79.43" height="16" rx="4"/>
+  <text class="count plugin" x="755" y="91">236</text>
 </svg>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { guide, workerGuide } from "../src/guide";
+import { guide, hints, workerGuide } from "../src/guide";
 
 // Keep real hooks, URL ownership, control, mail and assignment logic. Stand in
 // for the OMP runtime and CLI only. Calls are sequential and use valid JSON.
@@ -414,4 +414,62 @@ test("stale own-terminal notices are consumed without checking another mailbox o
   expect(ctx.ui.notify).toHaveBeenCalledTimes(3);
   expect(calls).not.toContain("check");
   expect(messages).toHaveLength(1);
+});
+
+test.each(["Chat", "Terminal"])("%s shows worker guidance on delivery, not in history or summaries", async surface => {
+  const chat = surface === "Chat";
+  const { emit, input, prepare, history, messages, cli } = await fixture(chat);
+  if (chat) delete process.env.ORCA_TERMINAL_HANDLE;
+  const job = { ...ids, project: "demo", name: "Review", runId: "run_test", state: "dispatched" };
+  history.push({ type: "custom", customType: "omp-orca/binding-v1", data: {
+    id: "original", cwd: process.cwd(), terminal: chat ? address : terminal, pane: chat ? address : "tab:leaf",
+    state: { runId: job.runId, jobs: { w1: job }, box: {}, seen: [], continuations: 0 },
+  } });
+  await emit("session_start");
+  cli.check = { messages: [{ id: "msg_update", thread_id: "msg_update", type: "question", subject: "Question",
+    body: "Which test?", from_handle: "dispatch:ctx_test", to_handle: "run:run_test", run_id: "run_test",
+    payload: ids, question_status: "pending" }] };
+  if (chat) {
+    const frame = chatNotice.replace("--dispatch ctx_test", "--run run_test");
+    await prepare(frame);
+    messages.push(turn(frame));
+    expect(JSON.stringify(history)).not.toContain(hints.question);
+  } else {
+    await input(notice.replace("--dispatch ctx_test", "--run run_test"));
+  }
+  expect(JSON.stringify(await emit("context", { messages }))).toContain(hints.question);
+  const preparation = { messagesToSummarize: messages, turnPrefixMessages: [], recentMessages: [] };
+  await emit("session_before_compact", { preparation });
+  expect(JSON.stringify(preparation)).toContain("Which test?");
+  expect(JSON.stringify(preparation)).not.toContain(hints.question);
+  const replay = await emit("context", { messages: [...messages, { role: "assistant", content: [] }, turn("Continue")] });
+  expect(JSON.stringify(replay)).toContain("Which test?");
+  expect(JSON.stringify(replay)).not.toContain(hints.question);
+  if (chat) await prepare(messages[0].content[0].text);
+  const repeated = await emit("context", { messages: [...messages, { role: "assistant", content: [] }, ...messages] });
+  expect(JSON.stringify(repeated)).not.toContain(hints.question);
+  await emit("session_tree");
+  expect(JSON.stringify(await emit("context", { messages }))).not.toContain(hints.question);
+});
+
+test.each(["completed", "unverified"])("a helper's hint expires before projection if its parent is %s", async outcome => {
+  const { emit, input, history, messages, cli } = await fixture();
+  await input();
+  const state = history.find(e => e.customType === "omp-orca/binding-v1").data.state;
+  state.jobs.w1 = { name: "Check", project: "demo", state: "dispatched", runId: "run_test",
+    creator: ids.dispatchId, dispatchId: "ctx_helper", taskId: "task_helper" };
+  await emit("session_start");
+  cli.check = { messages: [{ id: "msg_helper", type: "question", subject: "Question", body: "Which test?",
+    from_handle: "dispatch:ctx_helper", to_handle: "dispatch:ctx_test", run_id: "run_test", question_status: "pending" }] };
+  await input(notice);
+  expect(messages.at(-1).details.messages[0].sender).toBe("Check · demo");
+  if (outcome === "completed") {
+    const live = cli["worker-show"] as any;
+    live.dispatch.status = "completed";
+    live.worker.state = "succeeded";
+    live.worker.stage = "settled";
+  } else cli["worker-show"] = null;
+  const projected = await emit("context", { messages });
+  expect(JSON.stringify(projected)).not.toContain(hints.helperQuestion);
+  expect(JSON.stringify(projected)).toContain("Which test?");
 });

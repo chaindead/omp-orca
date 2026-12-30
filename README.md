@@ -63,13 +63,12 @@ The diff shows excerpts wrapped for readability.
 -   window in the background through
 -   `orca computer`
 
-+ To delegate in Orca, read
-+ orca://projects then write directly
-+ to a listed URL.
-+ Mail arrives automatically.
++ Orca workers can take tasks and report
++ back across repos and branches.
++ Options via read("orca://projects").
 ```
 
-**+24 tokens, no extra tools** in our [idle session test](test/native.test.ts) with skills disabled.
+**+23 tokens, no extra tools** in our [idle session test](test/native.test.ts) with skills disabled.
 Launch instructions load when OMP reads `orca://projects`. Worker instructions appear only while a verified assignment is active.
 
 ### Start a worker from a checkout URL
@@ -88,7 +87,7 @@ Launch instructions load when OMP reads `orca://projects`. Worker instructions a
 -   --spec "Review my patch"
 
 + read(path="orca://projects")
-+ # demo → orca://projects/demo/workers
++ # [current] demo → orca://projects/demo/workers
 + # web  → orca://projects/web/workers
 + # api  → orca://projects/api/workers
 +
@@ -99,16 +98,22 @@ Launch instructions load when OMP reads `orca://projects`. Worker instructions a
 ```
 
 OMP’s built-in `read` lists the checkouts. A single `write` to the exact `/workers` URL for `demo` starts an OMP worker there.
-For a separate worktree, include `"worktree": "new-child"` alongside `task`.
+The plugin marks the caller’s workspace with `[current]` when it can verify a unique match.
+Choose the project first. For an existing workspace, its URL already selects the branch.
+For a separate Git worktree, include `"worktree": "new-child"` alongside `task`.
+Orca creates it under the caller’s workspace in the selected repo, using the project’s default base unless you specify `baseBranch`.
+Use `"keepOpen": true` to keep the chat available after the report.
 
-### A worker guide with 80% fewer tokens
+Launch receipts explain when to end the turn or check an uncertain start. Questions and reports arrive automatically.
+
+### A worker guide with 79% fewer tokens
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/worker-prompt-dark.svg">
-  <img src="docs/worker-prompt.svg" alt="Default Orca instructions use 1,129 tokens. omp-orca instructions use 230.">
+  <img src="docs/worker-prompt.svg" alt="Default Orca instructions use 1,129 tokens. omp-orca instructions use 236.">
 </picture>
 
-The worker guide shrank from **1,129 to 230 tokens**. OMP gets short `orca://` instructions while the plugin handles the CLI commands, routing IDs and shell quoting.
+The worker guide shrank from **1,129 to 236 tokens**. OMP gets short `orca://` instructions while the plugin handles the CLI commands, routing IDs and shell quoting.
 
 <details>
 <summary>Compare worker instructions</summary>
@@ -158,7 +163,7 @@ The worker guide shrank from **1,129 to 230 tokens**. OMP gets short `orca://` i
 > - **Send one final report.** Write JSON to `orca://me/done` with `outcome`, `subject` and `body`.
 >   Describe what you did, what you found and what remains. Stop after confirmation.
 
-_Simplified examples. Original prompts measured with Orca 1.4.324 and OMP 19.8.16._
+_Simplified examples. Original prompts measured with Orca 1.4.324. Plugin prompts measured with OMP 19.9.0._
 
 </details>
 

@@ -32,9 +32,13 @@ function chatFrame(m: AgentMessage) {
 
 // Keep original indexes while filtering. Compaction tracks a parallel list
 // of entry IDs and may split a user turn across preparation arrays.
-function project(messages: AgentMessage[], chat?: Map<string, ChatEntry>, turn?: { active?: string; extra: string[] }) {
+function project(messages: AgentMessage[], chat?: Map<string, ChatEntry>, turn?: {
+  active?: string; extra: string[]; deliveries?: Map<string, ChatEntry>; paused?: boolean;
+}) {
   const last = turn ? messages.findLastIndex(m => m.role === "assistant" || m.role === "user" ||
     (m.role === "custom" && [taskType, mailType].includes(m.customType))) : -1;
+  // Only new deliveries need action hints. History, summaries and replays retain the message itself.
+  const lastAnswer = turn ? messages.findLastIndex(m => m.role === "assistant") : messages.length;
   let before = 0, transport = false;
   let out: (AgentMessage | undefined)[] | undefined;
   for (const [i, m] of messages.entries()) {
@@ -57,13 +61,18 @@ function project(messages: AgentMessage[], chat?: Map<string, ChatEntry>, turn?:
       const details = m.details as Task;
       slot = { dispatch: details.dispatch, content: details.task };
     } else if (m.role === "custom" && m.details && m.customType === mailType) {
-      slot = { content: "[System event] Orca\n" + projectMail(m.details as Delivery) };
+      slot = { content: "[System event] Orca\n" + projectMail(m.details as Delivery, false) };
     } else {
       if (m.role === "assistant" || m.role === "toolResult") transport = false;
       continue;
     }
     out ??= messages.slice();
     if (slot.dispatch && slot.dispatch === turn?.active) before = i;
+    const fresh = i > lastAnswer && !slot.dispatch ? turn?.deliveries?.get(slot.content) : undefined;
+    if (fresh) {
+      turn?.deliveries?.delete(slot.content);
+      if (!turn?.paused && fresh.dispatch === turn?.active) slot = fresh;
+    }
     const content = slot.dispatch && slot.dispatch !== turn?.active && i === last
       ? "This Orca assignment is no longer active. Do not execute it." : escapeHarnessTags(visible(slot.content));
     out[i] = { role: "user", attribution: "agent", timestamp: m.timestamp, content };
@@ -89,6 +98,17 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
   const cwd = manager.getCwd();
   const { terminal, pane, sessionId } = identity();
   const chat = new Map<string, ChatEntry>();
+  // Store guidance only until the first live projection. Both ACP replay and
+  // restored custom messages must remain readable without prompting another reply.
+  const deliveries = new Map<string, ChatEntry>();
+  function delivered(mail: Delivery) {
+    const content = "[System event] Orca\n" + projectMail(mail, false);
+    if (mail.messages.some(m => m.hint)) {
+      deliveries.set(content, { dispatch: state.assignment?.dispatchId, content: "[System event] Orca\n" + projectMail(mail) });
+      for (const m of mail.messages) delete m.hint;
+    }
+    return content;
+  }
   const cancel = new AbortController();
   const history = manager.getBranch();
   const belongsHere = (value: unknown) => restore && isRecord(value) && value.id === id && value.cwd === cwd &&
@@ -185,7 +205,7 @@ function connectSession(api: ExtensionAPI, ctx: ExtensionContext, restore: boole
     unsubscribe();
     connection.detach();
   }
-  return { control, call, check, close, manager, host, id, sessionId, chat, hasFrames,
+  return { control, call, check, close, manager, host, id, sessionId, chat, deliveries, delivered, hasFrames,
     invalidate: !restore && terminal && !conflict && (saved?.id === id || retired.length) ? () => appendSnapshot(true) : undefined };
 }
 
@@ -278,7 +298,7 @@ export default function orca(api: ExtensionAPI) {
         entry = { dispatch: details.dispatch, content: details.task };
       } else {
         const mail = await untilAborted(deadline, control.deliver(call(deadline), text));
-        entry = { content: "[System event] Orca\n" + projectMail(mail) };
+        entry = { content: current.delivered(mail) };
       }
       check();
       current.chat.set(key, entry);
@@ -320,6 +340,7 @@ export default function orca(api: ExtensionAPI) {
         const details = await untilAborted(deadline, control.deliver(call(deadline), event.text));
         check();
         if (details && (details.messages.length || details.next)) {
+          current.delivered(details);
           api.sendMessage({ customType: mailType, content: "[System event] Orca",
             details, display: true, attribution: "agent" }, { deliverAs: "aside" });
         }
@@ -353,7 +374,9 @@ export default function orca(api: ExtensionAPI) {
         extra.push("Orca could not verify this assignment. Pause work and report the verification problem.");
       }
     }
-    const projected = project(messages, owner?.chat, { active, extra });
+    const projected = project(messages, owner?.chat, {
+      active, extra, deliveries: owner?.deliveries, paused: !!(state?.waiting || state?.pending || (state?.assignment && !active)),
+    });
     if (projected) return { messages: projected.filter(m => m !== undefined) };
   });
 

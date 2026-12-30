@@ -1,32 +1,40 @@
-export const guide = "To delegate in Orca, read orca://projects then write directly to a listed URL. Mail arrives automatically.";
+export const guide = 'Orca workers can take tasks and report back across repos and branches. Options via read("orca://projects").';
 
 export const reference = [
-  "Read orca://projects for launch options, then write JSON with a task directly to a listed /workers URL.",
-  "Use read orca://workers or the returned worker URL for status. Write a clarification to its /message URL.",
-  "Orca delivers mail automatically. Read orca://inbox for history. Write to a message's reply URL to answer it.",
+  "Read orca://projects for local workspaces and OMP worker options.",
+  "Read orca://workers or a returned worker URL for status. Write plain text to an active worker's /message URL for a clarification.",
+  "Read orca://inbox for history. Write plain text to a message's reply URL to answer it.",
 ].join("\n");
 
 export const assignHelp = [
-  "Use native write at the exact listed /workers URL. The eval wrapper loses the receipt. One write starts one OMP.",
-  'Existing checkout (default): {"task":"..."}. The URL already selects the branch. Omit worktree, baseBranch and setup. Put any instructions for a later helper inside task.',
-  'Fresh child under your workspace: {"task":"...","worktree":"new-child"}. The URL selects the repo. Always use the literal "new-child" for worktree.',
-  'Example with a requested name, base and no setup: {"task":"...","worktree":"new-child","name":"review","baseBranch":"main","setup":"skip"}. Omit unrequested options for Orca defaults.',
-  'Child workspace options also include displayName and comment. For setup use "skip" when forbidden, "inherit" for project policy, "run" only with explicit permission. Orca may rename a branch. Ask the worker for its current branch if needed.',
-  "Either mode: taskTitle (task only), model, effort (requires model), timeoutMs (readiness). Omit unspecified fields. Share only the worker's task, constraints and required evidence.",
-  "Omit keepOpen unless asked to retain the session. New worktrees normally stay open. Questions do not require it.",
-  "Do not replace a worker or retry an uncertain start without explicit approval.",
-  "After dispatching the requested assignments, end your turn. Mail arrives automatically. Do not poll. Read orca://inbox for history.",
-  "Read the returned worker URL for status. Write plain text to its /message URL for a clarification or to a question's reply URL for the answer.",
+  "Workers report back. Handoff without a report is outside this interface. If your own worker is already active on this task, write plain text to its /message URL.",
+  "Use native write at the exact listed /workers URL. Pass content as a JSON string. One call starts one local OMP worker. The eval wrapper loses the receipt.",
+  "Start up to about four independent workers in parallel and the rest as results arrive. If the requested workspace, machine or agent is unavailable, report it without substituting another.",
+  "Choose the URL by project first. A branch name in another project is never a match.",
+  '- Existing workspace (default) {"task":"..."}. Use [current] for work here. Use another existing workspace when requested or continuing work there without an active worker of yours. Never use unrelated active workspaces. The URL selects the branch. Omit worktree, baseBranch and setup.',
+  '- New Git worktree {"task":"...","worktree":"new-child"}. Use when requested or sharing would conflict. For a bot starting fresh, unrelated Git code work, this is the default.',
+  "Each \"new-child\" write creates a separate workspace under yours in the URL's repo. baseBranch selects a base within that repo. Always use the literal \"new-child\" for worktree. Omit name, baseBranch and setup unless requested. Orca picks the name and uses the project's default base and setup policy.",
+  'For a requested name, base and no setup, use {"task":"...","worktree":"new-child","name":"review","baseBranch":"main","setup":"skip"}. Orca may rename the branch. Child options include displayName and comment. For setup, "inherit" follows project policy and "run" requires explicit permission.',
+  "Make task self-contained with the goal, permitted edits, constraints, deliverable and evidence. Optional taskTitle, model, effort (requires model) and timeoutMs (readiness). Omit unspecified fields.",
+  'Set "keepOpen":true if the user wants to watch the chat or use it after the report. Otherwise omit keepOpen, even for questions. New worktrees normally stay open.',
 ].join("\n");
 
 export const workerGuide = [
-  "You have an active Orca assignment. Follow the task and local instructions. Read orca://me for status.",
-  "Use native read/write with orca:// for Orca operations. The plugin handles the CLI and notifications.",
-  "Only when explicitly asked to delegate, read orca://projects first and write directly to its listed URLs. Wait for helpers to settle and report failures.",
-  "Write plain text to orca://me/ask for a decision or orca://me/blocked for a blocker. Then end your turn and wait for a reply.",
-  "A handoff may clarify your task while a question is open. Use the answer when it arrives. For Orca actions, use only the URLs provided by Orca.",
-  "Use orca://me/progress for optional passive notes. Mail arrives automatically. Do not poll or use local question dialogs.",
-  "Submit worker_done once by writing JSON to orca://me/done with fields outcome, subject and body.",
-  "Use outcome succeeded for completed work even if you found defects, failed only if you could not finish.",
-  "Give a short subject. Describe what you did, found and left open in body. Stop after confirmation.",
+  "You have an active Orca assignment. Follow the task and local instructions. Use native read/write for orca://. Read orca://me for status.",
+  "Only start Orca helpers if the task asks. Read orca://projects for options. Wait for all helpers to settle and name any that failed.",
+  "Write plain text to orca://me/ask for a decision or orca://me/blocked when the coordinator must act. End your turn. A clarification may arrive before the answer. Never poll Orca or use local question dialogs.",
+  "Optional passive progress notes go to orca://me/progress.",
+  "Worktrees of one repo share git stash. Set work aside with a WIP commit. Never run bare git stash pop, drop or clear.",
+  "If only CI or review is pending, submit done now and say what's pending unless instructed to wait.",
+  "Write a JSON string once to orca://me/done with outcome, a short subject and a three-sentence body covering what you did, found and left open. Use succeeded for finished work even if checks found problems, failed only if unable to finish. Stop on confirmation. On error, follow the recovery instructions.",
 ].join("\n");
+
+export const hints = {
+  start: "After this batch of requested launches, end your turn. Orca delivers questions and reports automatically. Do not poll.",
+  unknown: "Read the returned worker URL once to check this launch. If still uncertain, report it. Do not retry or replace the worker without explicit approval.",
+  failed: "Report the failed start. Do not retry or replace the worker on your own.",
+  sendFailure: "Do not resend on your own. Follow any recovery instructions in this response.",
+  question: "Write plain text to the reply URL if the task or user already supplies the answer. Otherwise ask the user first.",
+  helperQuestion: "Write plain text to the reply URL if the task or coordinator already supplies the answer. Otherwise ask your coordinator via orca://me/ask first.",
+  settled: "Once all workers have settled, report each task's outcome, evidence and open blockers.",
+} as const;
