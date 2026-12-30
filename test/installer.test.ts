@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import manifest from "../plugin/orca-plugin.json";
-import { reconcile } from "../plugin/worker";
+import { reconcile, registerInstaller } from "../plugin/worker";
 import metadata from "../package.json";
 
 const dirs: string[] = [];
@@ -135,6 +135,23 @@ test("a failed upgrade can retry after OMP restores the previous files from back
   expect(f.entry.version).toBe("0.0.3");
 });
 
+test("a failed upgrade cannot transfer ownership to a different OMP profile", async () => {
+  const f = fixture(), other = fixture();
+  await f.apply();
+  other.add("0.0.2");
+  let switched = false;
+  await expect(f.apply("auto", "0.0.3", async (action, target) => {
+    if (action === "install") {
+      switched = true;
+      throw Error("interrupted");
+    }
+    return (switched ? other.run : f.run)(action, target);
+  })).rejects.toThrow("interrupted");
+  await f.apply("uninstall", "0.0.3", other.run);
+  expect(await f.storage.get()).toBe("external");
+  expect(other.mutations()).toEqual([]);
+});
+
 test("after either manual or managed removal only an explicit install restores the extension", async () => {
   for (const origin of ["user", "orca"]) {
     const f = fixture();
@@ -208,7 +225,7 @@ test("unknown profiles and corrupt metadata never authorize an install", async (
   expect(f.mutations()).toEqual([]);
 });
 
-test("interrupted install and upgrade recover on restart, including a skipped release", async () => {
+test("an interrupted install or upgrade without a confirmed receipt leaves the new files unmanaged", async () => {
   for (const existing of [false, true]) {
     for (const failure of ["cli", "list", "receipt"]) {
       const f = fixture();
@@ -232,21 +249,101 @@ test("interrupted install and upgrade recover on restart, including a skipped re
       f.storage.set = save;
       if (existing) await f.apply();
       await f.apply("auto", "0.0.3");
-      expect(await f.storage.get()).toMatchObject({ version: "0.0.3" });
-      expect(f.mutations().slice(-2)).toEqual(["install omp-orca@0.0.2", "install omp-orca@0.0.3"]);
+      await f.apply("uninstall", "0.0.3");
+      expect(await f.storage.get()).toBe("external");
+      expect(f.list.npm[0].version).toBe("0.0.2");
+      expect(f.mutations().at(-1)).toBe("install omp-orca@0.0.2");
     }
   }
 });
 
-test("a manual replacement during recovery cannot be adopted or removed", async () => {
+test("pending setup cannot claim a manual copy even with the exact target pin", async () => {
+  for (const existing of [false, true]) {
+    for (const pin of ["0.0.3", "^0.0.3"]) {
+      for (const action of ["auto", "install", "update", "uninstall"] as const) {
+        const f = fixture();
+        if (existing) await f.apply();
+        await f.storage.set("extension", { installing: "0.0.3", previous: await f.storage.get() });
+        f.add("0.0.3");
+        f.pin(pin);
+        f.calls.length = 0;
+        await f.apply(action, "0.0.3");
+        await f.apply("auto", "0.0.4");
+        await f.apply("uninstall", "0.0.4");
+        expect(await f.storage.get()).toBe("external");
+        expect(f.mutations()).toEqual([]);
+      }
+    }
+  }
+});
+
+test("an interrupted first install retries once on the same or a newer release", async () => {
+  for (const release of ["0.0.2", "0.0.3"]) {
+    const f = fixture();
+    const save = f.storage.set;
+    f.storage.set = async (key, value) => {
+      await save(key, value);
+      throw Error("interrupted");
+    };
+    await expect(f.apply()).rejects.toThrow("interrupted");
+    expect(await f.storage.get()).toEqual({ installing: "0.0.2", previous: null });
+    f.storage.set = save;
+    await f.apply("auto", release);
+    await f.apply("auto", release);
+    expect(f.mutations()).toEqual(["install omp-orca@" + release]);
+    expect(await f.storage.get()).toMatchObject({ version: release });
+  }
+});
+
+test("an interrupted upgrade resumes only for the previous confirmed copy", async () => {
+  for (const removed of [false, true]) {
+    const f = fixture();
+    await f.apply();
+    await f.storage.set("extension", { installing: "0.0.3", previous: await f.storage.get() });
+    if (removed) f.remove();
+    f.calls.length = 0;
+    await f.apply("auto", "0.0.4");
+    if (removed) expect(await f.storage.get()).toBe("removed");
+    else expect(await f.storage.get()).toMatchObject({ version: "0.0.4" });
+    expect(f.mutations()).toEqual(removed ? [] : ["install omp-orca@0.0.4"]);
+  }
+});
+
+test("removal errors never expose an Install shortcut, including when OMP is missing", async () => {
   const f = fixture();
-  await f.apply();
-  await f.storage.set("extension", { installing: "0.0.3", previous: await f.storage.get() });
-  f.add("0.0.3");
-  f.pin("^0.0.3");
-  await f.apply("uninstall", "0.0.3");
-  expect(await f.storage.get()).toBe("external");
-  expect(f.mutations()).toEqual(["install omp-orca@0.0.2"]);
+  const commands = new Map<string, () => Promise<string | undefined>>();
+  const visible = new Set<string>();
+  const host = {
+    storage: f.storage,
+    log() {},
+    commands: { register(id: string, handler: () => Promise<string | undefined>) { commands.set(id, handler); } },
+    host: { async call(_method: string, item: { id: string; visible: boolean }) {
+      if (item.visible) visible.add(item.id);
+      else visible.delete(item.id);
+    } },
+  };
+  let failure = "list";
+  await registerInstaller(host as unknown as Parameters<typeof registerInstaller>[0], async (action, target) => {
+    if (action !== failure) return f.run(action, target);
+    throw Object.assign(Error("CLI failed"), { code: action === "list" ? "ENOENT" : "EACCES" });
+  });
+  const items = manifest.contributes.statusBarItems;
+  const actions = () => items.filter(item => visible.has(item.id)).map(item => item.command);
+  await f.apply("auto", manifest.version);
+  for (const stage of ["list", "uninstall"]) {
+    expect(actions()).toEqual(["install"]);
+    failure = stage;
+    const tip = await commands.get("uninstall")!();
+    expect(tip).toContain("Uninstall managed extension");
+    expect(tip).not.toContain("click");
+    expect(actions()).toEqual([]);
+    expect(f.list.npm).toHaveLength(1);
+    if (stage === "list") await commands.get("install")!();
+  }
+  failure = "";
+  expect(await commands.get("uninstall")!()).toBe("OMP Orca removed");
+  expect(actions()).toEqual([]);
+  expect(f.mutations()).toEqual(["install omp-orca@" + manifest.version, "uninstall omp-orca"]);
 });
 
 test("a concurrent manual install wins before first install, upgrade or removal", async () => {

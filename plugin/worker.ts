@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 type Action = "auto" | "install" | "update" | "uninstall";
 type Receipt = { version: string; stamp: string };
 type Pending = { installing: string; previous: Receipt | null };
-type Copy = { receipt: Receipt; manifest: string; enabled: boolean; defaults: boolean };
+type Copy = { receipt: Receipt; path: string; manifest: string; enabled: boolean; defaults: boolean };
 type State = Receipt | Pending | "external" | "removed" | null;
 type Storage = Pick<OrcaWorkerApi["storage"], "get" | "set">;
 type Run = (action: string, target?: string) => Promise<string>;
@@ -92,7 +92,7 @@ async function current(run: Run): Promise<Copy | "external" | null> {
       record?.version !== version || typeof version !== "string") return "external";
   const stamp = [path, file.ino, file.birthtimeMs, file.mtimeMs].join(":");
   return {
-    receipt: { version, stamp }, manifest,
+    receipt: { version, stamp }, path, manifest,
     enabled: enabled === true && record.enabled === true,
     defaults: enabledFeatures === null && record.enabledFeatures === null,
   };
@@ -144,14 +144,11 @@ export async function reconcile(
   if (auto && (saved === "external" || saved === "removed" || (managed(saved) && !newer(release, saved.version)))) return;
 
   const found = await current(run);
-  // A crash, failed verification or failed final storage write can leave the
-  // new version on disk with only the install intent committed in Orca.
+  // An intent cannot distinguish our install from a user's exact version pin.
+  // Recheck the last confirmed receipt below. A first install with no files
+  // can retry, while a missing previously managed copy stays removed.
   if (saved && typeof saved === "object" && "installing" in saved) {
-    if (found && found !== "external" && found.enabled && found.defaults && found.receipt.version === saved.installing) {
-      saved = found.receipt;
-    } else {
-      saved = saved.previous ?? "removed";
-    }
+    saved = saved.previous;
     await storage.set(key, saved);
   }
 
@@ -192,12 +189,13 @@ export async function reconcile(
   try {
     await run("install", pkg + "@" + release);
   } catch (error) {
-    // OMP may roll back by copying the old files to new inodes. Keep the
-    // pending intent if the CLI timed out after writing the new version.
+    // OMP may roll back by copying the old files to new inodes. Never
+    // transfer ownership to another profile with the same manifest.
     const restored = await current(run).catch(() => undefined);
     if (!found && restored === null) await storage.set(key, saved);
-    if (found && restored && restored !== "external" && restored.manifest === found.manifest &&
-        restored.receipt.version === found.receipt.version) {
+    if (found && restored && restored !== "external" && restored.path === found.path &&
+        restored.manifest === found.manifest && restored.receipt.version === found.receipt.version &&
+        restored.enabled === found.enabled && restored.defaults === found.defaults) {
       await storage.set(key, restored.receipt);
     }
     throw error;
@@ -215,7 +213,7 @@ export async function reconcile(
   return found ? "OMP Orca updated" : "OMP Orca installed";
 }
 
-export default function activate(orca: OrcaWorkerApi) {
+export function registerInstaller(orca: OrcaWorkerApi, run: Run) {
   let busy = false;
   let hide: ReturnType<typeof setTimeout>;
   function status(text = "", tone: "neutral" | "success" | "warning" = "neutral", tooltip = text) {
@@ -228,11 +226,17 @@ export default function activate(orca: OrcaWorkerApi) {
     busy = true;
     clearTimeout(hide);
     try {
+      // The status bar always invokes Install. Report removal through the
+      // command result only, including when a previous setup retry is visible.
+      if (action === "uninstall") {
+        await status();
+        return await reconcile(orca.storage, action, run, version, () => {});
+      }
       // The catalog can index a tag before its npm publish job finishes.
       const waits = [5_000, 20_000, 60_000];
       for (;;) {
         try {
-          const result = await reconcile(orca.storage, action, omp, version, text => void status(text));
+          const result = await reconcile(orca.storage, action, run, version, text => void status(text));
           if (result) {
             await status(result, "success");
             hide = setTimeout(() => void status(), 5_000);
@@ -240,18 +244,23 @@ export default function activate(orca: OrcaWorkerApi) {
           return result;
         } catch (error) {
           const stderr = (error as { stderr?: string }).stderr ?? "";
-          if (action === "uninstall" || !waits.length || !/no version matching|\b404\b/i.test(stderr)) throw error;
+          if (!waits.length || !/no version matching|\b404\b/i.test(stderr)) throw error;
           await status("Waiting for OMP Orca " + version);
           await delay(waits.shift()!);
         }
       }
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-      const text = missing ? "OMP not found" : action === "uninstall" ? "OMP Orca removal failed" : "OMP Orca · Retry";
-      const tip = missing ? "Install omp on your PATH, then click to retry." :
-        action === "uninstall" ? "Check OMP and retry Uninstall from the command palette." :
-          "Check OMP and access to npm, then click to retry.";
       // Subprocess output may include user paths or private registry settings.
+      if (action === "uninstall") {
+        const tip = (missing ? "Install omp on your PATH" : "Check OMP") +
+          ", then run OMP Orca: Uninstall managed extension from the command palette.";
+        orca.log("OMP Orca removal failed. " + tip);
+        return tip;
+      }
+      const text = missing ? "OMP not found" : "OMP Orca · Retry";
+      const tip = missing ? "Install omp on your PATH, then click to retry." :
+        "Check OMP and access to npm, then click to retry.";
       orca.log(text + ". " + tip);
       await status(text, "warning", tip);
       return tip;
@@ -263,6 +272,10 @@ export default function activate(orca: OrcaWorkerApi) {
   for (const action of ["install", "update", "uninstall"] as const) {
     orca.commands.register(action, () => perform(action));
   }
+  return perform("auto");
+}
+
+export default function activate(orca: OrcaWorkerApi) {
   // Activation has a deadline. Network I/O must not delay command registration.
-  void perform("auto");
+  void registerInstaller(orca, omp);
 }
