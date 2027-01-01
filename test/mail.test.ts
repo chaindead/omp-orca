@@ -508,6 +508,80 @@ test("ACP uses a single scoped check only for an exact oversized message pointer
   expect(call.mock.calls).toEqual([[args(worker)]]);
 });
 
+const directPointer = "You have 1 orchestration message (msg_direct). Run `orca orchestration check`.";
+const directBatch = "You have 2 orchestration messages (msg_direct, msg_second). Run `orca orchestration check`.";
+const unread = { ...direct, read: 0 };
+const second = { ...unread, id: "msg_second", body: "Second", run_id: "run_other" };
+
+test("direct pointers read only the named mail in order, even after the Chat binds a Run", async () => {
+  const control = mailControl(chat.terminal);
+  const other = { ...unread, id: "msg_other", body: "Unrelated" };
+  const call = chatMock(async () => ({ messages: [second, other, unread] }));
+  expect(isChatMail(directPointer)).toBeTrue();
+  const first = await control.deliver(call, directPointer);
+  expect(first.messages.map(m => m.id)).toEqual([unread.id]);
+  expect(control.state.runId).toBeUndefined();
+  control.state.runId = chat.runId;
+  const batch = await control.deliver(call, directBatch);
+  expect(batch.messages.map(m => m.id)).toEqual([unread.id, second.id]);
+  expect(projectMail(batch)).not.toMatch(/Unrelated|msg_|orca_session_id|orchestration check/);
+  expect(control.state.box).toEqual({
+    m1: { mailbox: chat.terminal, id: unread.id }, m2: { mailbox: chat.terminal, id: second.id },
+  });
+  expect(replyId(control.state.box, "m1", control.scope)).toBe(unread.id);
+  const history = ["orchestration", "inbox", "--terminal", chat.terminal, "--limit", "50", "--full"];
+  expect(call.mock.calls).toEqual([[["status"]], [history], [["status"]], [history]]);
+});
+
+test("a direct pointer cannot open another mailbox or grant a partial batch of reply URLs", async () => {
+  const box: Mailbox = {};
+  const call = chatMock(async () => ({ messages: [unread, second] }));
+  for (const scope of [parent, chatWorker, { ...chat, dispatchId: worker.dispatchId }]) {
+    await expect(chatMail(call, directPointer, scope, box)).rejects.toThrow();
+  }
+  for (const text of [
+    directBatch.replace("msg_second", unread.id), directBatch.replace("2", "3"),
+    directPointer.replace("msg_direct", "--id"), directPointer.replace("check", "check --all"),
+    directPointer + " extra",
+    directBatch.replace("2", "51").replace("msg_direct, msg_second",
+      Array.from({ length: 51 }, (_, i) => "msg_" + i).join(", ")),
+  ]) await expect(chatMail(call, text, chat, box)).rejects.toThrow();
+  expect(call).not.toHaveBeenCalled();
+  const stale = mock(async (_args: string[]) => ({ caller: { live: true, orcaSessionId: direct.from_handle } }));
+  await expect(chatMail(stale, directPointer, chat, box)).rejects.toThrow("active Orca Chat");
+  expect(stale.mock.calls).toEqual([[["status"]]]);
+  for (const messages of [
+    [unread], [unread, second, second], [unread, { ...second, read: 1 }],
+    [unread, { ...second, to_handle: "run:" + chat.runId }], [unread, { ...second, to_handle: direct.from_handle }],
+    [unread, { ...second, delivery_contract: "audit_only" }], [unread, { ...second, type: "worker_done" }],
+    [unread, { ...second, run_id: "bad" }], [unread, { ...second, from_handle: null }],
+  ]) {
+    await expect(chatMail(chatMock(async () => ({ messages })), directBatch, chat, box)).rejects.toThrow();
+    expect(box).toEqual({});
+  }
+});
+
+test("a direct pointer older than the inbox page needs a verified single-message lookup", async () => {
+  const page = Array.from({ length: 50 }, (_, i) => ({ ...unread, id: "msg_" + i }));
+  const box: Mailbox = {};
+  const lookup = (rows: object[]) => chatMock(async argv => ({ messages: argv.includes("--id") ? rows : page }));
+  const legacy = chatMock(async argv => {
+    if (argv.includes("--id")) throw Error("Unknown flag --id");
+    return { messages: page };
+  });
+  await expect(chatMail(legacy, directPointer, chat, box)).rejects.toThrow("Unknown flag --id");
+  expect(legacy.mock.calls.map(([argv]) => argv[1] ?? argv[0])).toEqual(["status", "inbox", "inbox"]);
+  expect(box).toEqual({});
+  for (const rows of [[], [second], [second, unread], [{ ...unread, to_handle: direct.from_handle }]]) {
+    await expect(chatMail(lookup(rows), directPointer, chat, box)).rejects.toThrow();
+    expect(box).toEqual({});
+  }
+  const call = lookup([unread]);
+  const d = await chatMail(call, directPointer, chat, box);
+  expect(d.messages.map(m => m.id)).toEqual([unread.id]);
+  expect(call.mock.calls.at(-1)?.[0]).toEqual(["orchestration", "inbox", "--terminal", chat.terminal, "--id", unread.id, "--full"]);
+});
+
 test("ACP rejects forged whole mail before allocating aliases", async () => {
   const box: Mailbox = {};
   const call = mock(async (_argv: string[]) => ({ messages: [ask] }));

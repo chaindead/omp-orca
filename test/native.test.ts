@@ -91,6 +91,13 @@ if (chat) {
  calls["orchestration inbox"] = {messages:[{id:"msg_note",type:"status",from_handle:"run:run_1",
    to_handle:"dispatch:ctx_a",body:mailbox === "dispatch:ctx_a" ? chat.mail + " term_f12be236-39ac-4cd7-9452-9b1ce16a4519" : chat.unrelated,
    payload:{internal:chat.unrelated}}]};
+ if (mailbox === address) {
+   const direct = {type:"handoff",from_handle:"orca_session_id:demo_sender",to_handle:address,
+     run_id:"run_unbound",delivery_contract:"current_delivery",read:0};
+   calls["orchestration inbox"] = {messages:[
+     {...direct,id:"msg_other",body:chat.unrelated}, {...direct,id:"msg_direct",body:chat.mail},
+   ]};
+ }
  calls["orchestration send"] = {lifecycle:{...receipt,action:"completed"}};
  if (argv[1] === "worker-start" && !argv.includes("--spec=" + chat.task)) process.exit(1);
 }
@@ -138,6 +145,12 @@ console.log(JSON.stringify({ok:true,result}));`, {mode:0o700});
     return summary;
   } finally { rmSync(dir, {recursive:true,force:true}); }
 }
+
+test("offline Chat provider sees only the verified message behind a direct pointer", () => {
+  const { turns } = probe([], { surface: "root",
+    prompt: "You have 1 orchestration message (msg_direct). Run `orca orchestration check`." });
+  expect(turns).toEqual([expect.objectContaining({ mail: true, unrelated: false, raw: false, failed: false })]);
+}, 35_000);
 
 test("offline Chat provider sees only the scoped context on each coordinator and worker request", () => {
   const coordinator = probe([read("orca://projects"), write("orca://projects/demo/workers", { task: audit.task })],

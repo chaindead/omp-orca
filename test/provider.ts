@@ -36,7 +36,7 @@ export default function fixture(api: ExtensionAPI) {
           beforeTask: worker >= 0 && assignments.length === 1 && messages[worker + 1] === assignments[0],
           unverified: all.includes("Unverified Orca assignment."), task: assignments.length === 1,
           privateNote: all.includes(audit.privateNote), mail: all.includes(audit.mail),
-          unrelated: all.includes(audit.unrelated), raw: /orca orchestration|=== TASK ===|dispatched worker|orca_session_id:|structworker_demo|ctx_a\b|task_a\b|run_1\b|f12be236-39ac-4cd7-9452-9b1ce16a4519/.test(all),
+          unrelated: all.includes(audit.unrelated), raw: /orca orchestration|=== TASK ===|dispatched worker|orca_session_id:|structworker_demo|msg_direct\b|ctx_a\b|task_a\b|run_1\b|f12be236-39ac-4cd7-9452-9b1ce16a4519/.test(all),
           dispatched: results.includes("dispatched"), confirmed: results.includes("confirmed"),
           failed: messages.some(m => m.role === "toolResult" && m.isError),
         });

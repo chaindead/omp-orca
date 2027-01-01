@@ -17,7 +17,8 @@ export type Delivery = { messages: Message[]; next?: string; partial?: boolean }
 
 // Terminal notifications are editable. Never execute their text or use them to select a mailbox.
 const notice = /^You have [1-9]\d* orchestration messages?\. Run `(?:orca|orca-dev|orca-ide) orchestration check(?: (--run|--dispatch) ([\w.-]+))? --terminal (term_[\w-]+)`\.$/;
-const chatPointer = /^You have ([1-9]\d*) orchestration messages? \((\w[\w.-]*(?:, \w[\w.-]*)*)\)\. Run `(?:orca|orca-dev|orca-ide) orchestration check (--run|--dispatch) ([\w.-]+)`\.$/;
+const chatPointer = /^You have ([1-9]\d*) orchestration messages? \((\w[\w.-]*(?:, \w[\w.-]*)*)\)\. Run `(?:orca|orca-dev|orca-ide) orchestration check(?: (--run|--dispatch) ([\w.-]+))?`\.$/;
+const inboxLimit = 50;
 const chatBatch = /^\[Orca: ([1-9]\d*) messages, oldest first; a later message from the same sender may supersede an earlier one\.\]\n\n/;
 const chatHeader = /^──── From: (.+?)(?: \[(?:URGENT|HIGH)\])? \((\w+)\) ────\nSubject: /;
 const chatFooter = "\n" + "─".repeat(60);
@@ -163,20 +164,46 @@ function matchesChatFrame(frame: string, m: Message, rawPayload: unknown, direct
 
 class MissingFrame extends Error {}
 
-async function load(call: Call, args: string[], scope: Scope, box: Mailbox, frames?: string[]): Promise<Delivery> {
-  const mailbox = address(scope);
-  if (!mailbox) return { messages: [] };
-  if (mailbox === scope.terminal) await verifyChat(call, mailbox);
+async function fetchMail(call: Call, args: string[]) {
   const result = await call(args);
   if (!isRecord(result) || !Array.isArray(result.messages) || result.cancelled || result.connectionLost) {
     throw new Error("Orca delivery uncertain. Review orca://inbox before retrying.");
   }
+  return { messages: result.messages, next: text(result.next) };
+}
+
+// Orca leaves pointer deliveries unread. Older releases only support the
+// inbox page. A newer CLI can also verify an ID pushed off that page.
+async function pointedMessages(call: Call, mailbox: string, page: unknown[], ids: string[]) {
+  const rows = [];
+  for (const id of ids) {
+    let matches = page.filter(row => isRecord(row) && row.id === id);
+    if (!matches.length && page.length === inboxLimit) {
+      matches = (await fetchMail(call, ["orchestration", "inbox", "--terminal", mailbox, "--id", id, "--full"])).messages;
+    }
+    const row = matches[0];
+    if (matches.length !== 1 || !isRecord(row) || row.id !== id || row.read !== 0) {
+      throw Error("Could not verify this chat pointer. Read orca://inbox.");
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function load(call: Call, args: string[], scope: Scope, box: Mailbox,
+  { frames, ids }: { frames?: string[]; ids?: string[] } = {}): Promise<Delivery> {
+  const mailbox = address(scope);
+  if (!mailbox) return { messages: [] };
   const direct = mailbox === scope.terminal ? mailbox : undefined;
+  if (direct) await verifyChat(call, direct);
+  const result = await fetchMail(call, args);
+  const source = ids ? await pointedMessages(call, mailbox, result.messages, ids) : result.messages;
   // Direct mail carries the sender's Run, or run_unbound. Only the live
   // recipient and current delivery contract authorize this Chat.
-  const raw = direct ? result.messages.filter(row => isRecord(row) && row.to_handle === direct &&
+  const raw = direct ? source.filter(row => isRecord(row) && row.to_handle === direct &&
     typeof row.run_id === "string" && /^run_[\w-]+$/.test(row.run_id) &&
-    row.delivery_contract === "current_delivery" && row.type !== "worker_done") : result.messages;
+    row.delivery_contract === "current_delivery" && row.type !== "worker_done") : source;
+  if (ids && raw.length !== ids.length) throw Error("Could not verify this chat pointer. Read orca://inbox.");
   const rows = raw.map(row => parseMessage(row, mailbox, scope));
   const messages = frames ? frames.map(frame => {
     const matches = rows.filter((m, i) => matchesChatFrame(frame, m, raw[i].payload, direct));
@@ -232,7 +259,7 @@ async function load(call: Call, args: string[], scope: Scope, box: Mailbox, fram
     }
     m.reply = "orca://messages/" + alias + "/reply";
   }
-  return { messages, next: text(result.next) };
+  return { messages, next: result.next };
 }
 
 export async function receive(call: Call, args: string[], scope: Scope, box: Mailbox) {
@@ -244,7 +271,7 @@ export async function receive(call: Call, args: string[], scope: Scope, box: Mai
 }
 
 function inboxArgs(mailbox: string) {
-  return ["orchestration", "inbox", "--terminal", mailbox, "--limit", "50", "--full"];
+  return ["orchestration", "inbox", "--terminal", mailbox, "--limit", String(inboxLimit), "--full"];
 }
 
 export async function inbox(call: Call, scope: Scope, box: Mailbox): Promise<Delivery> {
@@ -274,10 +301,16 @@ export async function chatMail(call: Call, text: string, scope: Scope, box: Mail
   const body = text.trim().replaceAll("\r\n", "\n");
   const pointer = chatPointer.exec(body);
   if (pointer) {
-    // Orca sends a check pointer only when a chat message is too large to inline.
+    const ids = pointer[2].split(", ");
+    if (Number(pointer[1]) !== ids.length || new Set(ids).size !== ids.length) throw Error("Invalid Orca chat pointer.");
+    if (!pointer[3]) {
+      // An unscoped check could consume unrelated mail, including a newly bound Run.
+      const direct = directAddress(scope);
+      if (!direct || ids.length > inboxLimit) throw Error("Invalid Orca chat pointer.");
+      return load(call, inboxArgs(direct), { terminal: direct }, box, { ids });
+    }
     const args = checkArgs(scope);
-    if (!args || pointer[3] !== args[2] || pointer[4] !== args[3] ||
-        Number(pointer[1]) !== pointer[2].split(", ").length) throw Error("Invalid Orca chat pointer.");
+    if (!args || pointer[3] !== args[2] || pointer[4] !== args[3]) throw Error("Invalid Orca chat pointer.");
     return receive(call, args, scope, box);
   }
   const count = Number(chatBatch.exec(body)?.[1] ?? 1);
@@ -288,13 +321,13 @@ export async function chatMail(call: Call, text: string, scope: Scope, box: Mail
   }
   const batch = frames.map(frame => frame.trimStart());
   try {
-    return await load(call, inboxArgs(mailbox), scope, box, batch);
+    return await load(call, inboxArgs(mailbox), scope, box, { frames: batch });
   } catch (error) {
     // The first worker can bind a Run while a direct Chat message is
     // already in flight. Verify the entire batch in one mailbox.
     const direct = directAddress(scope);
     if (!(error instanceof MissingFrame) || !scope.runId || !direct) throw error;
-    return load(call, inboxArgs(direct), { terminal: direct }, box, batch);
+    return load(call, inboxArgs(direct), { terminal: direct }, box, { frames: batch });
   }
 }
 
