@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,39 +309,150 @@ test("an interrupted upgrade resumes only for the previous confirmed copy", asyn
   }
 });
 
-test("removal errors never expose an Install shortcut, including when OMP is missing", async () => {
-  const f = fixture();
-  const commands = new Map<string, () => Promise<string | undefined>>();
+async function register(f: ReturnType<typeof fixture>, run: Parameters<typeof registerInstaller>[1]) {
+  type Command = (args: unknown, context: { signal: AbortSignal }) => Promise<string | undefined>;
+  const commands = new Map<string, Command>();
   const visible = new Set<string>();
   const host = {
     storage: f.storage,
     log() {},
-    commands: { register(id: string, handler: () => Promise<string | undefined>) { commands.set(id, handler); } },
+    commands: { register(id: string, handler: Command) { commands.set(id, handler); } },
     host: { async call(_method: string, item: { id: string; visible: boolean }) {
       if (item.visible) visible.add(item.id);
       else visible.delete(item.id);
     } },
   };
+  await registerInstaller(host as unknown as Parameters<typeof registerInstaller>[0], run);
+  const items = manifest.contributes.statusBarItems;
+  const actions = () => items.filter(item => visible.has(item.id)).map(item => item.command);
+  const invoke = (action: string, signal = new AbortController().signal) => commands.get(action)!(undefined, { signal });
+  return { actions, invoke };
+}
+
+test("cancellation before or during a final recheck prevents installation, update and removal", async () => {
+  for (const action of ["install", "update", "uninstall"]) {
+    const f = fixture();
+    const cancel = new AbortController();
+    let lists = 0;
+    await f.storage.set("extension", "removed");
+    const { invoke, actions } = await register(f, async (op, target) => {
+      if (op === "list" && ++lists === 2) cancel.abort();
+      return f.run(op, target);
+    });
+    if (action !== "install") await f.apply("install", "0.0.1");
+    const saved = await f.storage.get();
+    f.calls.length = 0;
+    expect(await invoke(action, AbortSignal.abort())).toContain("interrupted");
+    expect(f.calls).toEqual([]);
+    expect(await invoke(action, cancel.signal)).toContain("interrupted");
+    expect(lists).toBe(2);
+    expect(f.calls.at(-1)).toBe("list");
+    expect(f.mutations()).toEqual([]);
+    expect(await f.storage.get()).toEqual(saved);
+    expect(actions()).toEqual([]);
+  }
+});
+
+test("the command deadline cancels the running CLI and a restart respects a previous removal", async () => {
+  const f = fixture();
+  await f.storage.set("extension", "removed");
+  const deadline = new AbortController();
+  let running: AbortSignal | undefined;
+  const { invoke } = await register(f, async (op, target, signal) => {
+    if (op !== "install") return f.run(op, target);
+    running = signal;
+    deadline.abort();
+    throw Object.assign(Error("interrupted"), { stderr: "404" });
+  });
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  try {
+    expect(await invoke("install")).toContain("interrupted");
+    expect(running?.aborted).toBe(true);
+    expect(timeout).toHaveBeenCalledTimes(1);
+    expect(timeout.mock.calls[0][0]).toBeLessThan(30_000);
+  } finally {
+    timeout.mockRestore();
+  }
+  expect(f.calls).toEqual(["list", "doctor", "list", "doctor"]);
+  expect(await f.storage.get()).toBe("removed");
+  await f.apply();
+  expect(f.mutations()).toEqual([]);
+});
+
+test("an aborted command never takes ownership of files left by the CLI or a manual install", async () => {
+  for (const stage of ["install", "verification"]) {
+    const f = fixture();
+    await f.storage.set("extension", "removed");
+    const cancel = new AbortController();
+    const { invoke, actions } = await register(f, async (op, target) => {
+      const result = await f.run(op, target);
+      if ((op === "install" && stage === "install") || (op === "list" && f.list.npm.length)) cancel.abort();
+      return result;
+    });
+    expect(await invoke("install", cancel.signal)).toContain("interrupted");
+    expect(f.calls.at(-1)).toBe(stage === "install" ? "install omp-orca@" + manifest.version : "list");
+    expect(actions()).toEqual([]);
+    expect(await invoke("uninstall")).toContain("Managed outside Orca");
+    expect(f.mutations()).toEqual(["install omp-orca@" + manifest.version]);
+  }
+});
+
+test.each(["removed", "undiscovered"])("cancelling verification never reinstalls a deleted copy (%s)", async state => {
+  const f = fixture();
+  if (state === "removed") await f.storage.set("extension", "removed");
+  const cancel = new AbortController();
+  let starting = true;
+  const { invoke } = await register(f, async (op, target) => {
+    if (starting) throw Object.assign(Error("OMP missing at activation"), { code: "ENOENT" });
+    if (op === "list" && f.list.npm.length) {
+      f.remove();
+      cancel.abort();
+    }
+    return f.run(op, target);
+  });
+  starting = false;
+  expect(await invoke("install", cancel.signal)).toContain("interrupted");
+  await f.apply("auto", manifest.version);
+  expect(await f.storage.get()).toBe("removed");
+  expect(f.mutations()).toEqual(["install omp-orca@" + manifest.version]);
+});
+
+test("a verified install stays successful if cancellation arrives while saving its receipt", async () => {
+  const f = fixture();
+  await f.storage.set("extension", "removed");
+  const cancel = new AbortController();
+  const save = f.storage.set;
+  f.storage.set = async (key, value) => {
+    if (value && typeof value === "object" && "stamp" in value) cancel.abort();
+    await save(key, value);
+  };
+  const { invoke } = await register(f, f.run);
+  expect(await invoke("install", cancel.signal)).toBe("OMP Orca installed");
+  expect(cancel.signal.aborted).toBe(true);
+  expect(await f.storage.get()).toMatchObject({ version: manifest.version });
+  expect(await invoke("uninstall")).toBe("OMP Orca removed");
+});
+
+test("removal errors never expose an Install shortcut, including when OMP is missing", async () => {
+  const f = fixture();
   let failure = "list";
-  await registerInstaller(host as unknown as Parameters<typeof registerInstaller>[0], async (action, target) => {
+  const { invoke, actions } = await register(f, async (action, target) => {
     if (action !== failure) return f.run(action, target);
     throw Object.assign(Error("CLI failed"), { code: action === "list" ? "ENOENT" : "EACCES" });
   });
-  const items = manifest.contributes.statusBarItems;
-  const actions = () => items.filter(item => visible.has(item.id)).map(item => item.command);
   await f.apply("auto", manifest.version);
   for (const stage of ["list", "uninstall"]) {
     expect(actions()).toEqual(["install"]);
     failure = stage;
-    const tip = await commands.get("uninstall")!();
+    const tip = await invoke("uninstall");
     expect(tip).toContain("Uninstall managed extension");
     expect(tip).not.toContain("click");
     expect(actions()).toEqual([]);
     expect(f.list.npm).toHaveLength(1);
-    if (stage === "list") await commands.get("install")!();
+    if (stage === "list") await invoke("install");
   }
   failure = "";
-  expect(await commands.get("uninstall")!()).toBe("OMP Orca removed");
+  expect(await invoke("uninstall")).toBe("OMP Orca removed");
   expect(actions()).toEqual([]);
   expect(f.mutations()).toEqual(["install omp-orca@" + manifest.version, "uninstall omp-orca"]);
 });

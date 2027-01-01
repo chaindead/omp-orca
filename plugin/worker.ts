@@ -16,16 +16,17 @@ type Pending = { installing: string; previous: Receipt | null };
 type Copy = { receipt: Receipt; path: string; manifest: string; enabled: boolean; defaults: boolean };
 type State = Receipt | Pending | "external" | "removed" | null;
 type Storage = Pick<OrcaWorkerApi["storage"], "get" | "set">;
-type Run = (action: string, target?: string) => Promise<string>;
+type Run = (action: string, target?: string, signal?: AbortSignal) => Promise<string>;
 
-async function omp(action: string, target?: string) {
+async function omp(action: string, target?: string, signal?: AbortSignal) {
   const args = ["plugin", action, ...(target ? [target] : []), "--json"];
-  const options = { cwd: homedir(), timeout: 90_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 };
+  const options = { cwd: homedir(), signal, timeout: 90_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 };
   try {
     return (await exec("omp", args, options)).stdout;
   } catch (error) {
     // Desktop launches on macOS may not inherit the login shell's PATH.
     if (process.platform === "win32" || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    signal?.throwIfAborted();
     return (await exec(join(homedir(), ".local/bin/omp"), args, options)).stdout;
   }
 }
@@ -137,13 +138,22 @@ async function recheck(run: Run, before: Copy | null) {
 }
 
 export async function reconcile(
-  storage: Storage, action: Action, run: Run, release: string, progress: (text: string) => void,
+  storage: Storage, action: Action, execute: Run, release: string, progress: (text: string) => void, signal?: AbortSignal,
 ) {
+  // Node can start a child even when given an already aborted signal.
+  const run: Run = async (command, target) => {
+    signal?.throwIfAborted();
+    const result = await execute(command, target, signal);
+    signal?.throwIfAborted();
+    return result;
+  };
+  signal?.throwIfAborted();
   let saved = readState(await storage.get(key));
   const auto = action === "auto";
   if (auto && (saved === "external" || saved === "removed" || (managed(saved) && !newer(release, saved.version)))) return;
 
   const found = await current(run);
+  signal?.throwIfAborted();
   // An intent cannot distinguish our install from a user's exact version pin.
   // Recheck the last confirmed receipt below. A first install with no files
   // can retry, while a missing previously managed copy stays removed.
@@ -178,21 +188,26 @@ export async function reconcile(
   }
 
   progress(found ? "Updating OMP Orca" : "Installing OMP Orca");
-  await storage.set(key, { installing: release, previous: found?.receipt ?? null });
+  // Only an automatic first install may retry after an interruption.
+  // A manual install can also be the first call that found OMP.
+  const manual = !auto && !found;
+  await storage.set(key, manual ? "removed" : { installing: release, previous: found?.receipt ?? null });
   try {
     await recheck(run, found);
   } catch (error) {
-    await storage.set(key, saved);
+    if (!manual) await storage.set(key, saved);
     throw error;
   }
 
   try {
     await run("install", pkg + "@" + release);
   } catch (error) {
+    if (signal?.aborted) throw error;
     // OMP may roll back by copying the old files to new inodes. Never
     // transfer ownership to another profile with the same manifest.
     const restored = await current(run).catch(() => undefined);
-    if (!found && restored === null) await storage.set(key, saved);
+    if (signal?.aborted) throw error;
+    if (!found && !manual && restored === null) await storage.set(key, saved);
     if (found && restored && restored !== "external" && restored.path === found.path &&
         restored.manifest === found.manifest && restored.receipt.version === found.receipt.version &&
         restored.enabled === found.enabled && restored.defaults === found.defaults) {
@@ -202,6 +217,7 @@ export async function reconcile(
   }
 
   const installed = await current(run);
+  signal?.throwIfAborted();
   if (!installed || installed === "external" || installed.receipt.version !== release ||
       !installed.enabled || !installed.defaults) {
     // A definite mismatch is different from an interrupted read. Never claim
@@ -209,6 +225,8 @@ export async function reconcile(
     await storage.set(key, installed ? "external" : "removed");
     throw Error("Could not verify the installed version");
   }
+  // Once verification passes, committing the receipt completes the command.
+  // A cancellation during this write cannot undo a successful install.
   await storage.set(key, installed.receipt);
   return found ? "OMP Orca updated" : "OMP Orca installed";
 }
@@ -221,7 +239,7 @@ export function registerInstaller(orca: OrcaWorkerApi, run: Run) {
       .catch(() => orca.log("Could not update the OMP Orca status item."));
   }
 
-  async function perform(action: Action) {
+  async function perform(action: Action, signal?: AbortSignal) {
     if (busy) return "OMP Orca setup is already running";
     busy = true;
     clearTimeout(hide);
@@ -230,13 +248,13 @@ export function registerInstaller(orca: OrcaWorkerApi, run: Run) {
       // command result only, including when a previous setup retry is visible.
       if (action === "uninstall") {
         await status();
-        return await reconcile(orca.storage, action, run, version, () => {});
+        return await reconcile(orca.storage, action, run, version, () => {}, signal);
       }
-      // The catalog can index a tag before its npm publish job finishes.
-      const waits = [5_000, 20_000, 60_000];
+      // Only background activation can wait for a tag's npm publish job.
+      const waits = action === "auto" ? [5_000, 20_000, 60_000] : [];
       for (;;) {
         try {
-          const result = await reconcile(orca.storage, action, run, version, text => void status(text));
+          const result = await reconcile(orca.storage, action, run, version, text => void status(text), signal);
           if (result) {
             await status(result, "success");
             hide = setTimeout(() => void status(), 5_000);
@@ -250,6 +268,10 @@ export function registerInstaller(orca: OrcaWorkerApi, run: Run) {
         }
       }
     } catch (error) {
+      if (signal?.aborted) {
+        await status();
+        return "OMP Orca setup interrupted. Check omp plugin list before retrying.";
+      }
       const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
       // Subprocess output may include user paths or private registry settings.
       if (action === "uninstall") {
@@ -270,7 +292,12 @@ export function registerInstaller(orca: OrcaWorkerApi, run: Run) {
   }
 
   for (const action of ["install", "update", "uninstall"] as const) {
-    orca.commands.register(action, () => perform(action));
+    orca.commands.register(action, (_, context) => {
+      // Orca ends an invocation after 30 s. Budget the whole command,
+      // including discovery, rechecks and verification, with time to report.
+      const deadline = AbortSignal.timeout(25_000);
+      return perform(action, context?.signal ? AbortSignal.any([context.signal, deadline]) : deadline);
+    });
   }
   return perform("auto");
 }
