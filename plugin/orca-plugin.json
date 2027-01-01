@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "omp-orca",
   "name": "OMP Orca",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Automatically installs and updates the omp-orca npm extension for local Oh My Pi. Delegate work in Orca with read and write via orca://.",
   "repository": "https://github.com/chaindead/omp-orca",
   "license": "MIT",
