@@ -327,6 +327,37 @@ test("ACP replaces the existing user turn with one verified task and no extra vi
   expect((await project(raw, "Continue with another question."))[0]).toMatchObject({ content: task, attribution: "agent" });
 });
 
+test.each(["Chat", "Terminal"])("%s waits through Orca's turn-ended notice until a real reply arrives", async surface => {
+  const chat = surface === "Chat";
+  const { input, prepare, host, cli, finish, calls, emit, messages } = await fixture(chat);
+  if (chat) await prepare(chatHeader + task);
+  else await input();
+  const ctx = { cwd: process.cwd(), session: { getAgentSession: () => host } };
+  cli.ask = { messageId: "msg_question" };
+  await protocol.write({ rawHref: "orca://me/ask" }, "Include UI?", ctx);
+
+  async function deliver(id: string, body: string) {
+    const row = { id, body, type: "status", subject: "Re: Question", thread_id: "msg_question",
+      from_handle: "run:run_test", to_handle: "dispatch:ctx_test", run_id: "run_test" };
+    cli.check = cli.inbox = { messages: [row] };
+    if (!chat) return input(notice);
+    const frame = ["──── From: RUN:RUN_TEST (run:run_test) (status) ────", "Subject: Re: Question", body,
+      "[Reply: orca orchestration reply --id " + id + " --body '...']", "─".repeat(60)].join("\n");
+    await prepare(frame);
+    messages.push(turn(frame));
+  }
+  await deliver("msg_notice", "Your coordinator's turn ended without an answer to your question; it may be asking the user. Otherwise decide yourself.");
+  await expect(finish()).rejects.toThrow("Wait for the coordinator's reply");
+  const projected = (await emit("context", { messages })).messages;
+  expect(projected.at(-1).content).toContain("Wait for a reply.");
+  expect(projected.at(-1).content).not.toContain("decide yourself");
+  await protocol.resolve({ rawHref: "orca://inbox" }, ctx);
+  await expect(finish()).rejects.toThrow("Wait for the coordinator's reply");
+  await deliver("msg_reply", "Include UI.");
+  await finish();
+  expect(calls.filter(s => s === "send")).toHaveLength(1);
+});
+
 test("ACP restores verified mail without re-consuming a pointer on replay or session reload", async () => {
   const { emit, prepare, project, calls, messages } = await fixture(true);
   const raw = chatHeader + task;

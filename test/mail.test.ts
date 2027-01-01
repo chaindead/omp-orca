@@ -184,16 +184,19 @@ test("only a reply to the pending message resumes an assignment", async () => {
 });
 
 test("Orca auto-replies do not release the worker or ask the model to make a human decision", async () => {
-  for (const [prefix, explanation] of [
-    ["Your coordinator stopped without answering your question and has no worker running for it.", "Wait for a reply."],
-    ["Your question was removed before your coordinator read it.", "removed the question"],
-    ["No one coordinates Run run_a now, so no one will read your question.", "has no coordinator"],
+  const decide = " Decide it yourself and say what you chose when you report.";
+  for (const [body, explanation] of [
+    ["Your coordinator stopped without answering your question and has no worker running for it." + decide +
+      " If an answer comes later, it still reaches you.", "Wait for a reply."],
+    ["Your coordinator's turn ended without an answer to your question; it may be asking the user. " +
+      "If only the user can decide, end your turn: an answer wakes you. Otherwise decide yourself and say what you chose when you report.", "Wait for a reply."],
+    ["Your question was removed before your coordinator read it." + decide, "removed the question"],
+    ["No one coordinates Run run_a now, so no one will read your question." + decide, "has no coordinator"],
   ] as const) {
-    const body = prefix + " Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.";
     const delivery = await receive(async () => ({ messages: [{ ...reply, body }] }), args(worker), worker, {});
     expect(answered(delivery, question.id)).toBeFalse();
     expect(mailView(delivery).messages[0]).toMatchObject({ from: "Orca", readOnly: true });
-    expect(projectMail(delivery)).not.toMatch(/Decide it yourself|orca:\/\/messages|run_a/);
+    expect(projectMail(delivery)).not.toMatch(/decide (?:it )?yourself|orca:\/\/messages|run_a/i);
     expect(projectMail(delivery)).toContain(explanation);
   }
 });

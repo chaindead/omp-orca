@@ -85,7 +85,8 @@ export function replyId(box: Mailbox, alias: string, scope?: Scope): string {
 // as a real answer. The original question can still receive a human reply.
 function automaticNotice(m: Message) {
   if (m.type !== "status" || m.subject !== "Re: Question" || !m.from.startsWith("run:")) return;
-  if (m.body?.startsWith("Your coordinator stopped without answering your question"))
+  if (m.body?.startsWith("Your coordinator stopped without answering your question") ||
+      m.body?.startsWith("Your coordinator's turn ended without an answer to your question; it may be asking the user."))
     return "No coordinator answer has arrived. Wait for a reply.";
   if (m.body?.startsWith("Your question was removed before your coordinator read it."))
     return "Orca removed the question before delivery. The decision is still pending.";
